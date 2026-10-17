@@ -1,0 +1,44 @@
+#!/bin/sh
+# Bring a wireless port that joins a bridge after the firewall was loaded
+# into fw4's flow table.
+#
+# fw4 writes the table's devices from the members its zone bridges have
+# when it loads, and reloads on an interface event, not when a bridge gains
+# a member. A radio that probes again, as when this package's service runs
+# after the WLAN driver was unloaded, gets a new phy index, and the kernel
+# refuses the old phyN name to it, so its access points come back under new
+# names (phy8-ap0 for phy0-ap0) and join the bridge with no interface event.
+# The table then still names the old ports, the connections over the new
+# ones are never offloaded, and the host forwards them.
+
+[ "$ACTION" = add ] && [ "$DEVTYPE" = wlan ] || exit 0
+case "$INTERFACE" in
+*.sta[0-9]*) exit 0 ;;	# a 4-address station port: the <bss>.sta* hook takes it
+esac
+
+(
+	# hostapd adds the port to its bridge just after creating it; a port
+	# that joins no bridge belongs to an interface whose own ifup reloads
+	# the firewall.
+	i=0
+	while [ ! -e "/sys/class/net/$INTERFACE/master" ]; do
+		[ $i -ge 30 ] && exit 0
+		[ -e "/sys/class/net/$INTERFACE" ] || exit 0
+		sleep 1
+		i=$((i + 1))
+	done
+
+	ft=$(nft list flowtable inet fw4 ft 2>/dev/null) || exit 0
+	case "$ft" in
+	*"flags offload"*) ;;
+	*) exit 0 ;;
+	esac
+	case "$ft" in
+	*"\"$INTERFACE\""*) exit 0 ;;
+	esac
+
+	logger -t nss-wifi "$INTERFACE joined $(basename "$(readlink "/sys/class/net/$INTERFACE/master")"), reloading the firewall for its flow table"
+	fw4 -q reload
+) </dev/null >/dev/null 2>&1 &
+
+exit 0
