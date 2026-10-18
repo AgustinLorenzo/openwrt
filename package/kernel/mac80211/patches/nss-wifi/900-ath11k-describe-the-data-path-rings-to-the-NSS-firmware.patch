@@ -18,6 +18,13 @@ physical base added.
 The description also carries this driver's own hw-restart. The firmware's
 buffers sit in these rings, so a firmware that stops is freed only after
 the radios have stopped, and it restarts on the rings described next.
+The device is powered down first and brought back by the crash recovery
+its power-up starts, because the reset path that restarts mac80211 first
+waits for every radio while each radio's restart holds the RTNL, and with
+two radios it times out and configures a firmware that was never reset.
+A stop for an NSS core that will not run again keeps the device powered
+down until the next reset asks for it, since nothing would service the
+rings that core owns.
 
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
@@ -36,7 +43,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  static void ath11k_dp_htt_htc_tx_complete(struct ath11k_base *ab,
  					  struct sk_buff *skb)
  {
-@@ -869,6 +875,173 @@ done:
+@@ -871,6 +877,212 @@ done:
  }
  EXPORT_SYMBOL(ath11k_dp_service_srng);
  
@@ -92,13 +99,51 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 +}
 +
 +/* ath11k's own hw-restart. The NSS firmware's buffers sit in these rings, so
-+ * a firmware that stops is freed and started again behind it.
++ * this device has to stop before they are freed, and a stop asked for because
++ * the NSS core will not run again keeps it stopped.
 + */
-+static void ath11k_nss_reset(void *priv)
++static void ath11k_nss_reset(void *priv, bool stop)
 +{
 +	struct ath11k_base *ab = priv;
 +
-+	queue_work(ab->workqueue_aux, &ab->reset_work);
++	WRITE_ONCE(ab->nss_stop, stop);
++	queue_work(ab->workqueue, &ab->nss_reset_work);
++}
++
++/* Done as a firmware crash is recovered: the device is powered down first,
++ * which ends its DMA into the NSS firmware's buffers, and the recovery the
++ * power-up starts restarts mac80211 only on a fresh firmware, with the rings
++ * described again. Restarting mac80211 first, as ath11k_core_reset() does,
++ * cannot work with more than one radio: each radio's restart holds the RTNL
++ * while it waits for the others, which therefore never start, and once the
++ * wait times out it configures the firmware that was never reset.
++ *
++ * A device stopped for a halted NSS core stays powered down, because nothing
++ * would service the rings that core owns, until the next reset asks for it.
++ * On the ordered workqueue, behind any recovery already queued.
++ */
++void ath11k_nss_reset_work(struct work_struct *work)
++{
++	struct ath11k_base *ab = container_of(work, struct ath11k_base,
++					      nss_reset_work);
++
++	if (!test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags) ||
++	    test_bit(ATH11K_FLAG_UNREGISTERING, &ab->dev_flags))
++		return;
++
++	if (!ab->nss_held)
++		ath11k_hif_power_down(ab, false);
++
++	if (READ_ONCE(ab->nss_stop)) {
++		ab->nss_held = true;
++		if (ab->nss_soc >= 0)
++			nss_wifi_soc_stopped(ab->nss_soc);
++		return;
++	}
++
++	ab->nss_held = false;
++	if (ath11k_hif_power_up(ab))
++		ath11k_err(ab, "failed to power up after the NSS firmware's reset\n");
 +}
 +
 +static void ath11k_nss_wifi_describe(struct ath11k_base *ab)
@@ -165,7 +210,8 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 +	ath11k_nss_wifi_ring(&soc->reo_exception, ab,
 +			     dp->reo_except_ring.ring_id, reg_base);
 +
-+	if (nss_wifi_soc_register(soc))
++	ab->nss_soc = nss_wifi_soc_register(soc);
++	if (ab->nss_soc < 0)
 +		ath11k_warn(ab, "NSS firmware would not take the ring description\n");
 +
 +	kfree(soc);
@@ -178,7 +224,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 +	struct nss_wifi_pdev pdev = {};
 +	struct resource *res;
 +
-+	if (!ath11k_nss_target(ab))
++	if (ab->nss_soc < 0)
 +		return;
 +
 +	res = platform_get_resource(to_platform_device(ab->dev),
@@ -203,14 +249,14 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 +	pdev.num_rx_swdesc = 3 * DP_RXDMA_BUF_RING_SIZE;
 +	pdev.target_pdev_id = ar->pdev->pdev_id;
 +
-+	if (nss_wifi_pdev_register(&pdev))
++	if (nss_wifi_pdev_register(ab->nss_soc, &pdev))
 +		ath11k_warn(ab, "NSS firmware would not take radio %d\n", id);
 +}
 +
  void ath11k_dp_pdev_free(struct ath11k_base *ab)
  {
  	struct ath11k *ar;
-@@ -914,6 +1087,14 @@ int ath11k_dp_pdev_alloc(struct ath11k_b
+@@ -916,6 +1128,14 @@ int ath11k_dp_pdev_alloc(struct ath11k_b
  	int ret;
  	int i;
  
@@ -225,7 +271,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	/* TODO:Per-pdev rx ring unlike tx ring which is mapped to different AC's */
  	for (i = 0; i < ab->num_radios; i++) {
  		ar = ab->pdevs[i].ar;
-@@ -929,6 +1110,8 @@ int ath11k_dp_pdev_alloc(struct ath11k_b
+@@ -931,6 +1151,8 @@ int ath11k_dp_pdev_alloc(struct ath11k_b
  				    i);
  			goto err;
  		}
@@ -234,13 +280,60 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	}
  
  	return 0;
-@@ -1025,6 +1208,9 @@ void ath11k_dp_free(struct ath11k_base *
+@@ -1027,6 +1249,10 @@ void ath11k_dp_free(struct ath11k_base *
  	struct ath11k_dp *dp = &ab->dp;
  	int i;
  
-+	if (ath11k_nss_target(ab))
-+		nss_wifi_soc_unregister();
++	if (ab->nss_soc >= 0)
++		nss_wifi_soc_unregister(ab->nss_soc);
++	ab->nss_soc = -1;
 +
  	ath11k_dp_link_desc_cleanup(ab, dp->link_desc_banks,
  				    HAL_WBM_IDLE_LINK, &dp->wbm_idle_ring);
  
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -2883,6 +2883,8 @@ EXPORT_SYMBOL(ath11k_core_init);
+ 
+ void ath11k_core_deinit(struct ath11k_base *ab)
+ {
++	cancel_work_sync(&ab->nss_reset_work);
++
+ 	mutex_lock(&ab->core_lock);
+ 
+ 	ath11k_core_pdev_destroy(ab);
+@@ -2947,6 +2949,8 @@ struct ath11k_base *ath11k_core_alloc(st
+ 	init_completion(&ab->restart_completed);
+ 
+ 	ab->dev = dev;
++	ab->nss_soc = -1;
++	INIT_WORK(&ab->nss_reset_work, ath11k_nss_reset_work);
+ 	ab->hif.bus = bus;
+ 
+ 	return ab;
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -943,6 +943,14 @@ struct ath11k_base {
+ 	struct ath11k_wmi_base wmi_ab;
+ 	struct completion fw_ready;
+ 	int num_radios;
++	/* The NSS firmware's instance for these radios, or negative. */
++	int nss_soc;
++	/* A reset the NSS firmware driver asked for, whether it is a stop,
++	 * and whether such a stop holds the device powered down.
++	 */
++	struct work_struct nss_reset_work;
++	bool nss_stop;
++	bool nss_held;
+ 	/* HW channel counters frequency value in hertz common to all MACs */
+ 	u32 cc_freq_hz;
+ 
+--- a/drivers/net/wireless/ath/ath11k/dp.h
++++ b/drivers/net/wireless/ath/ath11k/dp.h
+@@ -1690,5 +1690,6 @@ void ath11k_dp_shadow_init_timer(struct
+ 				 struct ath11k_hp_update_timer *update_timer,
+ 				 u32 interval, u32 ring_id);
+ void ath11k_dp_stop_shadow_timers(struct ath11k_base *ab);
++void ath11k_nss_reset_work(struct work_struct *work);
+ 
+ #endif
