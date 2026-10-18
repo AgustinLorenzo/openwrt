@@ -15,8 +15,8 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/dp.c
 +++ b/drivers/net/wireless/ath/ath11k/dp.c
-@@ -934,6 +934,21 @@ static void ath11k_nss_reset(void *priv)
- 	queue_work(ab->workqueue_aux, &ab->reset_work);
+@@ -984,6 +984,21 @@ void ath11k_nss_reset_work(struct work_s
+ 		ath11k_err(ab, "failed to power up after the NSS firmware's reset\n");
  }
  
 +/* Put back an MSDU-link descriptor the firmware cannot release itself: the
@@ -37,7 +37,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  static void ath11k_nss_wifi_describe(struct ath11k_base *ab)
  {
  	struct ath11k_dp *dp = &ab->dp;
-@@ -973,6 +988,7 @@ static void ath11k_nss_wifi_describe(str
+@@ -1018,6 +1033,7 @@ static void ath11k_nss_wifi_describe(str
  	soc->num_pdevs = ab->num_radios;
  	soc->priv = ab;
  	soc->reset = ath11k_nss_reset;
@@ -47,7 +47,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  		ath11k_nss_wifi_ring(&soc->tcl[i], ab,
 --- a/drivers/net/wireless/ath/ath11k/dp_rx.c
 +++ b/drivers/net/wireless/ath/ath11k/dp_rx.c
-@@ -847,9 +847,8 @@ void ath11k_peer_rx_tid_delete(struct at
+@@ -852,9 +852,8 @@ void ath11k_peer_rx_tid_delete(struct at
  	rx_tid->unaligned_size = 0;
  }
  
