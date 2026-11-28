@@ -844,9 +844,17 @@ static int nss_core_boot(struct nss_core *core)
 		return -EAGAIN;
 	}
 
-	ret = nss_clocks_enable(core);
+	/* The firmware enables its EDMA rings only some way into its boot, and
+	 * a rebuild of the conduit's rings before that resets the block under
+	 * it. The claim holds until the halt.
+	 */
+	ret = qca_edma_fw_claim(core->conduit);
 	if (ret)
 		return ret;
+
+	ret = nss_clocks_enable(core);
+	if (ret)
+		goto release;
 
 	/* All of it, as a cold boot leaves it, not only what meminfo hands
 	 * out again.
@@ -916,6 +924,8 @@ free:
 	nss_mem_free_all(core);
 clk:
 	clk_bulk_disable_unprepare(NSS_CLK_OWN, &core->clks[NSS_CLK_FABRIC]);
+release:
+	qca_edma_fw_release(core->conduit);
 
 	return ret;
 }
