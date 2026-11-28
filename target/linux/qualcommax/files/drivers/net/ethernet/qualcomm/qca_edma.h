@@ -593,6 +593,12 @@ struct edma_priv {
 	int fw_ring;
 	/* Serialises fw_ring and every write of the queue-to-ring table. */
 	spinlock_t qid2rid_lock;
+	/* Held from the check whether the NSS firmware shares the block to
+	 * the end of a rebuild, and to take or drop fw_claimed.
+	 */
+	struct mutex fw_lock;
+	/* An NSS core is booting or running on the block. */
+	bool fw_claimed;
 
 	int misc_irq;
 
