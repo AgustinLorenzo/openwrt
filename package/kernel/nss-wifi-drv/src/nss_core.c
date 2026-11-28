@@ -466,6 +466,12 @@ static void nss_core_halt(struct nss_core *core)
 	val |= NSS_MISC_RESET_FIRST << NSS_MISC_RESET_SHIFT(core->id);
 	writel(val, core->misc_reset);
 
+	/* The firmware's EDMA rings stay live until the block reset below,
+	 * which runs later from a work item: the CPU-port queues go back to
+	 * the host and the rings stop now, before the memory they use goes.
+	 */
+	qca_edma_fw_release(core->conduit);
+
 	/* Wait out any message or frame already past its running check: the
 	 * rings and the lent table go below.
 	 */
@@ -487,9 +493,8 @@ static void nss_core_halt(struct nss_core *core)
 	nss_rings_stop(core);
 	nss_iface_unbind(core);
 
-	/* The core is in reset by now, so the block may be reset under it.
-	 * This hands the CPU port back, and a later boot starts from the
-	 * same place this one did.
+	/* The core is in reset by now, so the block may be reset under it,
+	 * and a later boot starts from the same place this one did.
 	 */
 	queue_work(system_dfl_wq, &core->edma_reset);
 
