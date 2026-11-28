@@ -8,6 +8,13 @@
 
 struct dsa_switch;
 
+/* The CPU-port queues the switch puts the frames of its flows on for
+ * flow_xmit: three bands of four, laid out as queues 0-11, which carry the
+ * rest of the CPU port's traffic.
+ */
+#define QCA_EDMA_FLOW_QUEUE	16
+#define QCA_EDMA_FLOW_QUEUES	12
+
 /**
  * struct qca_edma_gso - what the egress of a flow takes whole
  * @features: the features of every device the frame passes before it leaves
