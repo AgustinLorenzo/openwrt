@@ -2589,29 +2589,81 @@ static void edma_hw_reset(struct edma_priv *priv)
 	udelay(100);
 }
 
+static bool edma_qid_hashed(u32 qid)
+{
+	return qid < EDMA_RSS_HASHED_QUEUES ||
+	       (qid >= QCA_EDMA_FLOW_QUEUE &&
+		qid < QCA_EDMA_FLOW_QUEUE + QCA_EDMA_FLOW_QUEUES);
+}
+
 /* Every switch queue names a receive ring this driver enables: a hashed
  * queue the ring its indirection entry names, any other queue the ring of its
  * number modulo the queue count. Ring 0 is never given a base address here, so
  * a queue left pointing at it would deliver nowhere.
+ *
+ * While the NSS firmware shares the block, queues 0-15 name its ring instead
+ * and only the queues up to the last flow queue are written: the flow queues
+ * stay the host's, and every queue above them keeps what the firmware wrote,
+ * the ones sharing a word with flow queues included.
  */
-static void edma_qid2rid_set(struct edma_priv *priv)
+static void __edma_qid2rid_set(struct edma_priv *priv)
 {
-	unsigned int i, j;
-	u32 val;
+	unsigned int i, j, words = EDMA_QID2RID_DEPTH;
+	u32 val, mask;
 
-	for (i = 0; i < EDMA_QID2RID_DEPTH; i++) {
+	lockdep_assert_held(&priv->qid2rid_lock);
+
+	if (priv->fw_ring >= 0)
+		words = DIV_ROUND_UP(QCA_EDMA_FLOW_QUEUE + QCA_EDMA_FLOW_QUEUES,
+				     EDMA_QID2RID_QUEUES_PER_ENTRY);
+
+	for (i = 0; i < words; i++) {
 		val = 0;
+		mask = 0;
 		for (j = 0; j < EDMA_QID2RID_QUEUES_PER_ENTRY; j++) {
 			u32 qid = i * EDMA_QID2RID_QUEUES_PER_ENTRY + j;
-			u32 q = qid < EDMA_RSS_HASHED_QUEUES ?
-				priv->rss_indir[qid % EDMA_RSS_QUEUES] :
-				qid % priv->num_queues;
+			u32 ring;
 
-			val |= (priv->q[q].rxdesc & EDMA_QID2RID_RING_MASK) <<
-			       (4 * j);
+			if (priv->fw_ring >= 0 &&
+			    qid >= QCA_EDMA_FLOW_QUEUE + QCA_EDMA_FLOW_QUEUES)
+				continue;
+
+			if (qid < EDMA_CPU_QUEUES && priv->fw_ring >= 0)
+				ring = priv->fw_ring;
+			else
+				ring = priv->q[edma_qid_hashed(qid) ?
+					       priv->rss_indir[qid % EDMA_RSS_QUEUES] :
+					       qid % priv->num_queues].rxdesc;
+
+			val |= (ring & EDMA_QID2RID_RING_MASK) << (4 * j);
+			mask |= EDMA_QID2RID_RING_MASK << (4 * j);
 		}
-		regmap_write(priv->regmap, EDMA_QID2RID_TABLE_MEM(i), val);
+		if (mask == U32_MAX)
+			regmap_write(priv->regmap, EDMA_QID2RID_TABLE_MEM(i), val);
+		else
+			regmap_update_bits(priv->regmap,
+					   EDMA_QID2RID_TABLE_MEM(i), mask, val);
 	}
+}
+
+/* @fw_ring is the ring of the NSS firmware, or -1 once the host has them all. */
+static void edma_qid2rid_fw_set(struct edma_priv *priv, int fw_ring)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->qid2rid_lock, flags);
+	priv->fw_ring = fw_ring;
+	__edma_qid2rid_set(priv);
+	spin_unlock_irqrestore(&priv->qid2rid_lock, flags);
+}
+
+static void edma_qid2rid_set(struct edma_priv *priv)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->qid2rid_lock, flags);
+	__edma_qid2rid_set(priv);
+	spin_unlock_irqrestore(&priv->qid2rid_lock, flags);
 }
 
 static int edma_hw_init(struct edma_priv *priv)
@@ -2628,7 +2680,10 @@ static int edma_hw_init(struct edma_priv *priv)
 		for (i = 0; i < EDMA_RSS_QUEUES; i++)
 			priv->rss_indir[i] =
 				ethtool_rxfh_indir_default(i, priv->num_queues);
-	edma_qid2rid_set(priv);
+	/* The reset took down any ring the NSS firmware had enabled, so every
+	 * queue is the host's again, however the firmware was stopped.
+	 */
+	edma_qid2rid_fw_set(priv, -1);
 
 	ret = edma_rings_alloc(priv);
 	if (ret)
@@ -4347,20 +4402,21 @@ int qca_edma_cpu_queues_to_host(struct net_device *conduit)
 	if (!conduit || conduit->netdev_ops != &edma_netdev_ops)
 		return -EINVAL;
 
-	edma_qid2rid_set(netdev_priv(conduit));
+	edma_qid2rid_fw_set(netdev_priv(conduit), -1);
 
 	return 0;
 }
 EXPORT_SYMBOL_GPL(qca_edma_cpu_queues_to_host);
 
-/* Point every CPU-port queue at receive ring @ring, one the NSS firmware
+/* Point CPU-port queues 0-15 at receive ring @ring, one the NSS firmware
  * drains. The firmware writes its own table and then enables its rings, so
- * this waits for @ring to be enabled first.
+ * this waits for @ring to be enabled first. The queues the switch puts its
+ * flows' frames on for flow_xmit stay on the host rings: the firmware has
+ * nothing to do with those frames.
  */
 int qca_edma_cpu_queues_to_ring(struct net_device *conduit, unsigned int ring)
 {
 	struct edma_priv *priv;
-	unsigned int i;
 	u32 val;
 	int ret;
 
@@ -4375,9 +4431,7 @@ int qca_edma_cpu_queues_to_ring(struct net_device *conduit, unsigned int ring)
 	if (ret)
 		return ret;
 
-	for (i = 0; i < EDMA_CPU_QUEUES / EDMA_QID2RID_QUEUES_PER_ENTRY; i++)
-		regmap_write(priv->regmap, EDMA_QID2RID_TABLE_MEM(i),
-			     ring * 0x11111111);
+	edma_qid2rid_fw_set(priv, ring);
 
 	return 0;
 }
@@ -4791,6 +4845,8 @@ static int edma_probe(struct platform_device *pdev)
 	priv->soc = device_get_match_data(dev);
 	priv->num_queues = nq;
 	priv->max_queues = nq;
+	priv->fw_ring = -1;
+	spin_lock_init(&priv->qid2rid_lock);
 
 	for (i = 0; i < nq; i++) {
 		struct edma_queue *q = &priv->q[i];
