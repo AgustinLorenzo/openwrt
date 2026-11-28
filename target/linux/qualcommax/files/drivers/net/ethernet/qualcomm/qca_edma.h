@@ -587,6 +587,12 @@ struct edma_priv {
 	 * from each of the bases 0, 4 and 8.
 	 */
 	u8 rss_indir[EDMA_RSS_QUEUES];
+	/* The receive ring of the NSS firmware queues 0-15 point at while it
+	 * shares the block, or -1.
+	 */
+	int fw_ring;
+	/* Serialises fw_ring and every write of the queue-to-ring table. */
+	spinlock_t qid2rid_lock;
 
 	int misc_irq;
 
