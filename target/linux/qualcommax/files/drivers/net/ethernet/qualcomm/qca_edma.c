@@ -4437,6 +4437,45 @@ int qca_edma_cpu_queues_to_ring(struct net_device *conduit, unsigned int ring)
 }
 EXPORT_SYMBOL_GPL(qca_edma_cpu_queues_to_ring);
 
+/**
+ * qca_edma_fw_release() - take the block back from an NSS core in reset
+ * @conduit: the EDMA conduit the core shared
+ *
+ * Points every CPU-port queue at the host's receive rings and turns off every
+ * ring below the host's, which only the NSS firmware enables. Those rings
+ * name descriptors and buffers in memory the firmware was lent, so they are
+ * stopped before that memory goes back, as Qualcomm's nss-dp stops its rings
+ * before freeing them. The core has to be in reset: a running firmware turns
+ * its rings on again. Plain writes, as no other writer of these registers
+ * cares what they held: the host never enables them and a block reset clears
+ * them anyway.
+ *
+ * Return: 0, or -EINVAL if @conduit is not an EDMA conduit.
+ */
+int qca_edma_fw_release(struct net_device *conduit)
+{
+	const struct edma_soc_data *soc;
+	struct edma_priv *priv;
+	int i;
+
+	if (!conduit || conduit->netdev_ops != &edma_netdev_ops)
+		return -EINVAL;
+
+	priv = netdev_priv(conduit);
+	soc = priv->soc;
+	edma_qid2rid_fw_set(priv, -1);
+
+	for (i = 0; i <= soc->rxdesc_ring - priv->max_queues; i++)
+		regmap_write(priv->regmap, EDMA_REG_RXDESC_CTRL(i), 0);
+	for (i = 0; i <= soc->rxfill_ring - priv->max_queues; i++)
+		regmap_write(priv->regmap, EDMA_REG_RXFILL_RING_EN(i), 0);
+	for (i = 0; i <= soc->txdesc_ring - priv->max_queues; i++)
+		regmap_write(priv->regmap, EDMA_REG_TXDESC_CTRL(i), 0);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qca_edma_fw_release);
+
 static int edma_irq_init(struct edma_priv *priv)
 {
 	struct platform_device *pdev = priv->pdev;
