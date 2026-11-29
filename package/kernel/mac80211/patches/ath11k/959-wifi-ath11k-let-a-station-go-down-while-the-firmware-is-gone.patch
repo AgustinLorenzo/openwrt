@@ -1,0 +1,36 @@
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Subject: [PATCH] wifi: ath11k: let a station go down while the firmware is gone
+
+mac80211 does not allow a driver to fail a station state change down the
+list, and warns when one does (sta_info.c, "Driver is not allowed to fail
+if the sta_state is transitioning down the list", and the removal of an
+uploaded station). Between the loss of the firmware, which sets
+ATH11K_FLAG_CRASH_FLUSH, and the end of its recovery, every WMI command
+fails with -ESHUTDOWN, so a station that leaves in that window fails
+peer delete or disassoc and the error is returned to mac80211.
+
+The firmware's state for the station went with the firmware, removing the
+station clears the host's record whatever the command returned, and the
+recovery adds back only the stations mac80211 still holds. Report such a
+change as done.
+
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -10101,6 +10101,15 @@ static int ath11k_mac_op_sta_state(struc
+ 				    sta->addr);
+ 	}
+ 
++	/* mac80211 may not be failed on the way down. A firmware that has
++	 * gone took the station's state with it, removing the station clears
++	 * the host's record whatever the command returned, and the recovery
++	 * adds back only the stations mac80211 still has.
++	 */
++	if (ret && new_state < old_state &&
++	    test_bit(ATH11K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags))
++		ret = 0;
++
+ 	mutex_unlock(&ar->conf_mutex);
+ 	return ret;
+ }
