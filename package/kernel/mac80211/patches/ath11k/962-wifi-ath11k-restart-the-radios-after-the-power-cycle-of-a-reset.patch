@@ -1,0 +1,162 @@
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Subject: [PATCH] wifi: ath11k: restart the radios after the power cycle of a reset
+
+ath11k_core_reset() restarts each radio with ieee80211_restart_hw()
+before it power cycles the device and then waits up to 20 s for
+recovery_start, which ath11k_mac_wait_reconfigure() completes once
+ath11k_mac_op_start() has run for ab->num_radios radios. Each op_start
+in turn waits up to 10 s for reconfigure_complete, which
+ath11k_core_restart() completes after the power cycle.
+
+Every radio is its own ieee80211_hw, and ieee80211_restart_work() holds
+the RTNL across ieee80211_reconfig(). With more than one radio the first
+radio's restart waits in op_start with the RTNL held, so the second
+radio's restart cannot reach op_start: recovery_start counts one radio,
+op_start gives up after 10 s, and the first radio's reconfiguration adds
+its interfaces back to the firmware that was never reset. On IPQ8074
+with an AP on each radio, debugfs hw-restart gives
+
+  ieee80211 phy0: Hardware restart was requested
+  ieee80211 phy1: Hardware restart was requested
+  ath11k c000000.wifi: invalid pdev_id 2 in mgmt_rx_event
+  ...
+  WARNING: CPU: 2 PID: 28 at net/mac80211/util.c:2014 ieee80211_reconfig+0x210/0x1320 [mac80211]
+  ...
+  qcom-wcss-secure-pil cd00000.remoteproc: fatal error received:
+
+13.8 s after the request. The reconfiguration of phy0 fails, mac80211
+shuts its interfaces down, and its AP stays down.
+
+Stop the host side before the power cycle as a firmware crash does on
+QMI server exit, and leave the restart of the radios to
+ath11k_core_restart(), which runs once the firmware is back, as on a
+crash. mac80211 then reconfigures every radio on a firmware that has
+been restarted and set up again, which is the order the synchronisation
+was added for, and nothing waits on another radio.
+
+recovery_start, reconfigure_complete and ath11k_mac_wait_reconfigure()
+have no user left.
+
+Fixes: 38194f3a605e ("ath11k: add synchronization operation between reconfigure of mac80211 and ath11k_base")
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+index 59e3af4..d7fbcf4 100644
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -2661,11 +2661,7 @@ static void ath11k_core_restart(struct work_struct *work)
+ 		return;
+ 	}
+ 
+-	if (ab->is_reset)
+-		complete_all(&ab->reconfigure_complete);
+-
+-	if (!ab->is_reset)
+-		ath11k_core_post_reconfigure_recovery(ab);
++	ath11k_core_post_reconfigure_recovery(ab);
+ 
+ 	complete(&ab->restart_completed);
+ }
+@@ -2721,19 +2717,18 @@ static void ath11k_core_reset(struct work_struct *work)
+ 
+ 	ab->is_reset = true;
+ 	atomic_set(&ab->recovery_count, 0);
+-	reinit_completion(&ab->recovery_start);
+-	atomic_set(&ab->recovery_start_count, 0);
+ 
+ 	ath11k_coredump_collect(ab);
+-	ath11k_core_pre_reconfigure_recovery(ab);
+-
+-	reinit_completion(&ab->reconfigure_complete);
+-	ath11k_core_post_reconfigure_recovery(ab);
+-
+-	ath11k_dbg(ab, ATH11K_DBG_BOOT, "waiting recovery start...\n");
+ 
+-	time_left = wait_for_completion_timeout(&ab->recovery_start,
+-						ATH11K_RECOVER_START_TIMEOUT_HZ);
++	/* Stop the host side as a firmware crash does on QMI server exit. The
++	 * radios are restarted by ath11k_core_restart() once the firmware is
++	 * back, as on a crash: restarting them here would make each radio's
++	 * mac80211 restart, which holds the RTNL, wait for the power cycle,
++	 * and the power cycle wait for every radio's restart.
++	 */
++	set_bit(ATH11K_FLAG_CRASH_FLUSH, &ab->dev_flags);
++	set_bit(ATH11K_FLAG_RECOVERY, &ab->dev_flags);
++	ath11k_core_pre_reconfigure_recovery(ab);
+ 
+ 	ath11k_hif_power_down(ab, false);
+ 	ath11k_hif_power_up(ab);
+@@ -2930,8 +2925,6 @@ struct ath11k_base *ath11k_core_alloc(struct device *dev, size_t priv_size,
+ 	spin_lock_init(&ab->base_lock);
+ 	mutex_init(&ab->vdev_id_11d_lock);
+ 	init_completion(&ab->reset_complete);
+-	init_completion(&ab->reconfigure_complete);
+-	init_completion(&ab->recovery_start);
+ 
+ 	INIT_LIST_HEAD(&ab->peers);
+ 	init_waitqueue_head(&ab->peer_mapping_wq);
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index 904ce97..b8cbeeb 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -71,8 +71,6 @@ extern bool ath11k_ftm_mode;
+ #define ATH11K_RESET_MAX_FAIL_COUNT_FIRST 3
+ #define ATH11K_RESET_MAX_FAIL_COUNT_FINAL 5
+ #define ATH11K_RESET_FAIL_TIMEOUT_HZ (20 * HZ)
+-#define ATH11K_RECONFIGURE_TIMEOUT_HZ (10 * HZ)
+-#define ATH11K_RECOVER_START_TIMEOUT_HZ (20 * HZ)
+ 
+ enum ath11k_supported_bw {
+ 	ATH11K_BW_20	= 0,
+@@ -1029,11 +1027,8 @@ struct ath11k_base {
+ 	struct work_struct reset_work;
+ 	atomic_t reset_count;
+ 	atomic_t recovery_count;
+-	atomic_t recovery_start_count;
+ 	bool is_reset;
+ 	struct completion reset_complete;
+-	struct completion reconfigure_complete;
+-	struct completion recovery_start;
+ 	/* continuous recovery fail count */
+ 	atomic_t fail_cont_count;
+ 	unsigned long reset_fail_timeout;
+diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
+index 5841972..9cb6da2 100644
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -6613,27 +6613,6 @@ static int ath11k_mac_config_mon_status_default(struct ath11k *ar, bool enable)
+ 	return ret;
+ }
+ 
+-static void ath11k_mac_wait_reconfigure(struct ath11k_base *ab)
+-{
+-	int recovery_start_count;
+-
+-	if (!ab->is_reset)
+-		return;
+-
+-	recovery_start_count = atomic_inc_return(&ab->recovery_start_count);
+-	ath11k_dbg(ab, ATH11K_DBG_MAC, "recovery start count %d\n", recovery_start_count);
+-
+-	if (recovery_start_count == ab->num_radios) {
+-		complete(&ab->recovery_start);
+-		ath11k_dbg(ab, ATH11K_DBG_MAC, "recovery started success\n");
+-	}
+-
+-	ath11k_dbg(ab, ATH11K_DBG_MAC, "waiting reconfigure...\n");
+-
+-	wait_for_completion_timeout(&ab->reconfigure_complete,
+-				    ATH11K_RECONFIGURE_TIMEOUT_HZ);
+-}
+-
+ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
+ {
+ 	struct ath11k *ar = hw->priv;
+@@ -6655,7 +6634,6 @@ static int ath11k_mac_op_start(struct ieee80211_hw *hw)
+ 		break;
+ 	case ATH11K_STATE_RESTARTING:
+ 		ar->state = ATH11K_STATE_RESTARTED;
+-		ath11k_mac_wait_reconfigure(ab);
+ 		break;
+ 	case ATH11K_STATE_RESTARTED:
+ 	case ATH11K_STATE_WEDGED:
