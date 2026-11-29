@@ -35,7 +35,12 @@ struct ipq5018_gmac {
 	struct clk *tx_clk;
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
+static void ipq5018_gmac_fix_speed(void *priv, phy_interface_t interface,
+				   int speed, unsigned int mode)
+#else
 static void ipq5018_gmac_fix_speed(void *priv, int speed, unsigned int mode)
+#endif
 {
 	struct ipq5018_gmac *gmac = priv;
 	unsigned long rate;
