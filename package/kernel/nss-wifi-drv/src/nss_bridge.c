@@ -136,6 +136,10 @@ static int nss_br_check(struct sk_buff *skb, const struct nf_conn *ct,
 	in->ifnum = nss_flow_ifnum(nss_br_core, rin->ifindex, &in->mtu);
 	if (in->ifnum < 0 || nss_flow_ifnum(nss_br_core, rout->ifindex, &mtu) < 0)
 		return NSS_BR_PORT;
+	/* The bridge forwards no more than the port takes, and a VLAN port
+	 * may take less than the device under it.
+	 */
+	in->mtu = min(in->mtu, state->in->mtu);
 
 	return NSS_BR_WHY_MAX;
 }
@@ -298,18 +302,38 @@ static void nss_br_push(struct nss_br_conn *e)
 	WRITE_ONCE(e->state, NSS_BR_PUSHED);
 }
 
+/* Whether the bridge port a direction entered by still stands on the device
+ * and tag its rule was built with: a VLAN port is resolved as nss_br_check()
+ * did, as the firmware knows only the device under it.
+ */
+static bool nss_br_port_same(int ifindex, const struct nss_flow_br_dir *dir)
+{
+	struct net_device *dev;
+	int real = 0;
+	u16 vid, vtpid;
+	u32 mtu;
+
+	rcu_read_lock();
+	dev = dev_get_by_index_rcu(&init_net, ifindex);
+	if (dev)
+		dev = nss_br_real(dev, &vid, &vtpid);
+	if (dev && vid == dir->vid && vtpid == dir->vtpid)
+		real = dev->ifindex;
+	rcu_read_unlock();
+
+	return real && nss_flow_ifnum(nss_br_core, real, &mtu) == dir->ifnum;
+}
+
 /* What one pushed connection needs: a refreshed entry while the firmware
  * reports traffic, or the reason it goes.
  */
 static int nss_br_keep(struct nss_br_conn *e)
 {
 	unsigned long used;
-	u32 mtu;
 	int d;
 
 	for (d = 0; d < IP_CT_DIR_MAX; d++)
-		if (nss_flow_ifnum(nss_br_core, e->ifindex[d], &mtu) !=
-		    e->dir[d].ifnum)
+		if (!nss_br_port_same(e->ifindex[d], &e->dir[d]))
 			return NSS_BR_GONE;
 
 	used = nss_flow_br_used(e->ct);
