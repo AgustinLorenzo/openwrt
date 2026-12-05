@@ -11,6 +11,8 @@ value without recompilation. sync_time is specified in nanoseconds;
 setting it to 0 triggers synchronization on every packet.
 
 Signed-off-by: Jonas Köppeler <j.koeppeler@tu-berlin.de>
+[ assign the static cake_mq_debugfs, so that module exit removes the directory ]
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
  net/sched/sch_cake.c | 12 ++++++++++--
  1 file changed, 10 insertions(+), 2 deletions(-)
@@ -34,16 +36,16 @@ Signed-off-by: Jonas Köppeler <j.koeppeler@tu-berlin.de>
  
  /* struct cobalt_params - contains codel and blue parameters
   * @interval:	codel initial drop rate
-@@ -2228,7 +2231,7 @@ static struct sk_buff *cake_dequeue(stru
- 	u32 len;
+@@ -2680,7 +2683,7 @@ static struct sk_buff *cake_dequeue(stru
  
+ 	now = ktime_get();
  	if (q->config->is_shared && q->rate_ns &&
 -	    now - q->last_checked_active >= q->config->sync_time) {
 +	    now - q->last_checked_active >= g_sync_time_ns) {
- 		u64 rate = READ_ONCE(q->config->rate_bps);
  		struct net_device *dev = qdisc_dev(sch);
  		struct cake_sched_data *other_priv;
-@@ -3704,8 +3707,12 @@ static int __init cake_module_init(void)
+ 		u64 new_rate = q->config->rate_bps;
+@@ -4110,8 +4113,12 @@ static int __init cake_module_init(void)
  		return ret;
  
  	ret = register_qdisc(&cake_mq_qdisc_ops);
@@ -57,7 +59,7 @@ Signed-off-by: Jonas Köppeler <j.koeppeler@tu-berlin.de>
  
  	return ret;
  }
-@@ -3714,6 +3721,7 @@ static void __exit cake_module_exit(void
+@@ -4120,6 +4127,7 @@ static void __exit cake_module_exit(void
  {
  	unregister_qdisc(&cake_qdisc_ops);
  	unregister_qdisc(&cake_mq_qdisc_ops);

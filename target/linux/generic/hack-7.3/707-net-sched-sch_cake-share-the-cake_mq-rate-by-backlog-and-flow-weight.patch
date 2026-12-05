@@ -1,4 +1,6 @@
+From 659c7bfba9bac8dcb32a79b54c827c37086b01b4 Mon Sep 17 00:00:00 2001
 From: Julius Bairaktaris <julius@bairaktaris.de>
+Date: Sun, 29 Nov 2026 17:57:32 +0100
 Subject: [PATCH] net/sched: sch_cake: share the cake_mq rate by backlog and flow weight
 
 cake_mq gives every TX queue that was active since the last sync an equal
@@ -18,10 +20,16 @@ each weighted by its quantum. A sibling counts as active for 4 ms after
 it last sent, so a slow queue keeps its part between two packets.
 
 With host isolation, each instance looks up the host of each bulk flow in
-the host tables of the active siblings every 10 ms, by the tag that the
-hash with the global seed gives in every instance, and adds the bulk
-flows found there when it sizes the quantum. In the srchost, dsthost and
-hosts modes, where each flow is a host, it looks up the flow tag instead.
+the host tables of the active siblings, by the tag that the hash with
+the global seed gives in every instance, and adds the bulk flows found
+there when it sizes the quantum. In the srchost, dsthost and hosts
+modes, where each flow is a host, it looks up the flow tag instead. A
+round over the flow tables starts every 10 ms. One sync scans at most
+128 flow slots and looks up at most 16 bulk flows, each in every active
+sibling, and the next sync goes on where it stopped, so the work under
+the qdisc lock does not grow with the number of flows; with the default
+sync time of 200 us a round over a tin takes 8 syncs, and 64 when every
+slot holds a bulk flow.
 The sync step reads a few fields of each sibling with READ_ONCE() and no
 locks, and the stores to the tags, the host bulk counts and the flow set
 use WRITE_ONCE().
@@ -35,21 +43,15 @@ flows spread over the queues and a host with one flow on queue 0 get
 48.0-48.3 and 47.8 Mbit/s instead of 83.6-83.8 and 11.9-12.0. In all six
 host isolation modes, with the four flows spread or with each host on a
 queue of its own, the hosts get 47.7-49.4 and 47.7-48.2 Mbit/s, where a
-single cake gives 47.9-48.9 and 47.3-47.9 (3 runs each, QEMU). With 64
-hosts that each have a bulk flow on all four queues, a lookup round
-takes 8-18 us per instance every 10 ms under QEMU emulation.
+single cake gives 47.9-48.9 and 47.3-47.9 (3 runs each, QEMU, with the
+lookups of a round done in one sync).
 
-[7.4: cake_dequeue() reads config->rate_bps once with READ_ONCE() since
- d23a16d907 ("net/sched/sch_cake: serialize reconfiguration with the
- datapath"); the share uses that copy.]
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
-The net-next patch moves this into cake_mq_share_rate(); here it stays in
-cake_dequeue() so that hack-6.18/710 keeps its context.
 
 --- a/net/sched/sch_cake.c
 +++ b/net/sched/sch_cake.c
-@@ -135,6 +135,8 @@ struct cake_flow {
+@@ -136,6 +136,8 @@ struct cake_flow {
  	u16		  srchost; /* index into cake_host table */
  	u16		  dsthost;
  	u8		  set;
@@ -58,7 +60,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  }; /* please try to keep this structure <= 64 bytes */
  
  struct cake_host {
-@@ -142,6 +144,9 @@ struct cake_host {
+@@ -143,6 +145,9 @@ struct cake_host {
  	u32 dsthost_tag;
  	u16 srchost_bulk_flow_count;
  	u16 dsthost_bulk_flow_count;
@@ -68,7 +70,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  };
  
  struct cake_heap_entry {
-@@ -269,6 +274,13 @@ struct cake_sched_data {
+@@ -267,6 +272,18 @@ struct cake_sched_data {
  	/* mq sync state */
  	u64		last_checked_active;
  	u64		last_active;
@@ -76,13 +78,18 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 +	u64		mq_alloc;
 +	u64		mq_rate;
 +	u64		mq_hosts_checked;
++	u32		mq_hosts_weight;
++	u32		mq_hosts_bulk;
++	u16		mq_hosts_tin;
++	u16		mq_hosts_idx;
++	bool		mq_hosts_busy;
 +	u32		mq_weight;
 +	u32		mq_flow_weight;
 +	bool		mq_backlogged;
  	u32		active_queues;
  };
  
-@@ -654,13 +666,20 @@ static bool cake_ddst(int flow_mode)
+@@ -668,13 +685,20 @@ static bool cake_ddst(int flow_mode)
  	return (flow_mode & CAKE_FLOW_DUAL_DST) == CAKE_FLOW_DUAL_DST;
  }
  
@@ -104,7 +111,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  }
  
  static void cake_inc_srchost_bulk_flow_count(struct cake_tin_data *q,
-@@ -669,7 +688,8 @@ static void cake_inc_srchost_bulk_flow_c
+@@ -683,7 +707,8 @@ static void cake_inc_srchost_bulk_flow_c
  {
  	if (likely(cake_dsrc(flow_mode) &&
  		   q->hosts[flow->srchost].srchost_bulk_flow_count < CAKE_QUEUES))
@@ -114,7 +121,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  }
  
  static void cake_dec_dsthost_bulk_flow_count(struct cake_tin_data *q,
-@@ -678,7 +698,8 @@ static void cake_dec_dsthost_bulk_flow_c
+@@ -692,7 +717,8 @@ static void cake_dec_dsthost_bulk_flow_c
  {
  	if (likely(cake_ddst(flow_mode) &&
  		   q->hosts[flow->dsthost].dsthost_bulk_flow_count))
@@ -124,7 +131,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  }
  
  static void cake_inc_dsthost_bulk_flow_count(struct cake_tin_data *q,
-@@ -687,27 +708,41 @@ static void cake_inc_dsthost_bulk_flow_c
+@@ -701,28 +727,42 @@ static void cake_inc_dsthost_bulk_flow_c
  {
  	if (likely(cake_ddst(flow_mode) &&
  		   q->hosts[flow->dsthost].dsthost_bulk_flow_count < CAKE_QUEUES))
@@ -160,23 +167,24 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 +
 +	if (cake_hosts_only(flow_mode))
 +		host_load = 1 + flow->mq_count;
-+
+ 
 +	return min(host_load, CAKE_QUEUES);
 +}
- 
++
 +static u16 cake_get_flow_quantum(struct cake_tin_data *q,
 +				 struct cake_flow *flow,
 +				 int flow_mode)
 +{
- 	/* The get_random_u16() is a way to apply dithering to avoid
- 	 * accumulating roundoff errors
+ 	/* The random addend is a way to apply dithering to avoid
+ 	 * accumulating roundoff errors. It only has to be uniform, so it
+ 	 * comes from the tin's own generator rather than the system's.
  	 */
 -	return (q->flow_quantum * quantum_div[host_load] +
 +	return (q->flow_quantum * quantum_div[cake_host_load(q, flow, flow_mode)] +
- 		get_random_u16()) >> 16;
+ 		(u16)prandom_u32_state(&q->dither)) >> 16;
  }
  
-@@ -863,7 +898,10 @@ skip_hash:
+@@ -911,7 +951,10 @@ skip_hash:
  found:
  		/* reserve queue for future packets in same flow */
  		reduced_hash = outer_hash + k;
@@ -188,7 +196,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  
  		if (allocate_src) {
  			srchost_idx = srchost_hash % CAKE_QUEUES;
-@@ -880,7 +918,8 @@ found:
+@@ -928,7 +971,8 @@ found:
  				if (!q->hosts[outer_hash + k].srchost_bulk_flow_count)
  					break;
  			}
@@ -198,7 +206,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  found_src:
  			srchost_idx = outer_hash + k;
  			q->flows[reduced_hash].srchost = srchost_idx;
-@@ -904,7 +943,8 @@ found_src:
+@@ -952,7 +996,8 @@ found_src:
  				if (!q->hosts[outer_hash + k].dsthost_bulk_flow_count)
  					break;
  			}
@@ -208,7 +216,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  found_dst:
  			dsthost_idx = outer_hash + k;
  			q->flows[reduced_hash].dsthost = dsthost_idx;
-@@ -1556,6 +1596,7 @@ static int cake_advance_shaper(struct ca
+@@ -1618,6 +1663,7 @@ static int cake_advance_shaper(struct ca
  
  		q->time_next_packet = ktime_add_ns(q->time_next_packet,
  						   global_dur);
@@ -216,7 +224,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  		if (!drop)
  			q->failsafe_next_packet = \
  				ktime_add_ns(q->failsafe_next_packet,
-@@ -1930,7 +1971,7 @@ static s32 cake_enqueue(struct sk_buff *
+@@ -2209,7 +2255,7 @@ static s32 cake_enqueue(struct sk_buff *
  			WRITE_ONCE(b->decaying_flow_count, b->decaying_flow_count - 1);
  			list_move_tail(&flow->flowchain, &b->new_flows);
  		}
@@ -225,7 +233,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  		WRITE_ONCE(b->sparse_flow_count, b->sparse_flow_count + 1);
  
  		WRITE_ONCE(flow->deficit, cake_get_flow_quantum(b, flow, q->config->flow_mode));
-@@ -1938,7 +1979,7 @@ static s32 cake_enqueue(struct sk_buff *
+@@ -2217,7 +2263,7 @@ static s32 cake_enqueue(struct sk_buff *
  		/* this flow was empty, accounted as a sparse flow, but actually
  		 * in the bulk rotation.
  		 */
@@ -234,7 +242,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  		WRITE_ONCE(b->sparse_flow_count, b->sparse_flow_count - 1);
  		WRITE_ONCE(b->bulk_flow_count, b->bulk_flow_count + 1);
  
-@@ -2010,6 +2051,165 @@ static void cake_clear_tin(struct Qdisc
+@@ -2297,6 +2343,211 @@ static void cake_clear_tin(struct Qdisc
  			kfree_skb_reason(skb, SKB_DROP_REASON_QUEUE_PURGE);
  }
  
@@ -250,6 +258,10 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 +#define CAKE_MQ_ACTIVE_TIME	(4 * CAKE_MQ_RATE_TAU)
 +/* Interval at which an instance counts its hosts' flows in the siblings */
 +#define CAKE_MQ_HOSTS_TIME	(10 * NSEC_PER_MSEC)
++/* Flow table slots it scans for them in one sync */
++#define CAKE_MQ_HOSTS_SLOTS	128
++/* Bulk flows it looks up in the siblings in one sync */
++#define CAKE_MQ_HOSTS_FLOWS	16
 +/* Weight of a bulk flow with a full quantum */
 +#define CAKE_MQ_FLOW_WEIGHT	65535
 +/* Host table entry whose sibling count is being refreshed */
@@ -305,7 +317,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 +	u32 count = 0;
 +
 +	for (ntx = 0; ntx < dev->num_tx_queues; ntx++) {
-+		other_sch = rcu_dereference(netdev_get_tx_queue(dev, ntx)->qdisc_sleeping);
++		other_sch = rcu_dereference_bh(netdev_get_tx_queue(dev, ntx)->qdisc_sleeping);
 +		other = qdisc_priv(other_sch);
 +
 +		if (other == q || !cake_mq_sibling_active(other_sch, other, now))
@@ -321,8 +333,12 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 + * its host, and in the srchost, dsthost and hosts modes each host is a single
 + * flow. A host whose flows are spread over the TX queues has only a part of
 + * them in each cake_mq instance, so count the rest in the siblings for every
-+ * host or flow that is bulk here. The quanta of the bulk flows, averaged,
-+ * become the weight of a flow in cake_mq_share_rate().
++ * host or flow that is bulk here. A round over the flow tables of all tins
++ * starts every CAKE_MQ_HOSTS_TIME. One call scans at most CAKE_MQ_HOSTS_SLOTS
++ * slots and looks up at most CAKE_MQ_HOSTS_FLOWS bulk flows, and the next sync
++ * goes on where it stopped, so the work under the qdisc lock does not grow
++ * with the number of flows. The quanta of the bulk flows, averaged over a
++ * round, become the weight of a flow in the rate sync.
 + */
 +static void cake_mq_count_hosts(struct Qdisc *sch, ktime_t now)
 +{
@@ -331,57 +347,95 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 +	bool dsrc = cake_dsrc(flow_mode);
 +	bool ddst = cake_ddst(flow_mode);
 +	bool hosts = cake_hosts_only(flow_mode);
-+	u32 weight = 0, bulk = 0;
++	u32 slots = 0, found = 0, start, end, i;
 +	struct cake_flow *flow;
 +	struct cake_host *host;
 +	struct cake_tin_data *b;
-+	u16 tin;
 +
-+	q->mq_flow_weight = CAKE_MQ_FLOW_WEIGHT;
-+	if (!dsrc && !ddst && !hosts)
++	if (!dsrc && !ddst && !hosts) {
++		q->mq_flow_weight = CAKE_MQ_FLOW_WEIGHT;
++		q->mq_hosts_busy = false;
 +		return;
++	}
 +
-+	for (tin = 0; tin < q->tin_cnt; tin++) {
-+		b = q->tins + tin;
++	if (!q->mq_hosts_busy) {
++		if (now - q->mq_hosts_checked < CAKE_MQ_HOSTS_TIME)
++			return;
++		q->mq_hosts_checked = now;
++		q->mq_hosts_busy = true;
++		q->mq_hosts_tin = 0;
++		q->mq_hosts_idx = 0;
++		q->mq_hosts_weight = 0;
++		q->mq_hosts_bulk = 0;
++	}
 +
-+		list_for_each_entry(flow, &b->old_flows, flowchain) {
++	while (q->mq_hosts_tin < q->tin_cnt && slots < CAKE_MQ_HOSTS_SLOTS &&
++	       found < CAKE_MQ_HOSTS_FLOWS) {
++		b = q->tins + q->mq_hosts_tin;
++		start = q->mq_hosts_idx;
++		end = start;
++
++		/* a host is looked up once for the bulk flows of one call */
++		for (; b->bulk_flow_count && end < CAKE_QUEUES &&
++		     slots < CAKE_MQ_HOSTS_SLOTS && found < CAKE_MQ_HOSTS_FLOWS;
++		     end++, slots++) {
++			flow = b->flows + end;
 +			if (flow->set != CAKE_SET_BULK)
 +				continue;
++			found++;
 +			if (dsrc)
 +				b->hosts[flow->srchost].srchost_mq_count = CAKE_MQ_COUNT_STALE;
 +			if (ddst)
 +				b->hosts[flow->dsthost].dsthost_mq_count = CAKE_MQ_COUNT_STALE;
 +		}
 +
-+		list_for_each_entry(flow, &b->old_flows, flowchain) {
++		for (i = start; i < end; i++) {
++			flow = b->flows + i;
 +			if (flow->set != CAKE_SET_BULK)
 +				continue;
 +
 +			host = b->hosts + flow->srchost;
 +			if (dsrc && host->srchost_mq_count == CAKE_MQ_COUNT_STALE)
 +				host->srchost_mq_count =
-+					cake_mq_count(sch, tin, host->srchost_tag,
++					cake_mq_count(sch, q->mq_hosts_tin,
++						      host->srchost_tag,
 +						      CAKE_MQ_SRCHOST, now);
 +
 +			host = b->hosts + flow->dsthost;
 +			if (ddst && host->dsthost_mq_count == CAKE_MQ_COUNT_STALE)
 +				host->dsthost_mq_count =
-+					cake_mq_count(sch, tin, host->dsthost_tag,
++					cake_mq_count(sch, q->mq_hosts_tin,
++						      host->dsthost_tag,
 +						      CAKE_MQ_DSTHOST, now);
 +
 +			if (hosts)
-+				flow->mq_count = cake_mq_count(sch, tin,
-+							       b->tags[flow - b->flows],
++				flow->mq_count = cake_mq_count(sch, q->mq_hosts_tin,
++							       b->tags[i],
 +							       CAKE_MQ_FLOW, now);
 +
-+			weight += quantum_div[cake_host_load(b, flow, flow_mode)];
-+			bulk++;
++			q->mq_hosts_weight +=
++				quantum_div[cake_host_load(b, flow, flow_mode)];
++			q->mq_hosts_bulk++;
++		}
++
++		/* a tin with no bulk flow is passed over */
++		if (b->bulk_flow_count && end < CAKE_QUEUES) {
++			q->mq_hosts_idx = end;
++		} else {
++			q->mq_hosts_tin++;
++			q->mq_hosts_idx = 0;
 +		}
 +	}
 +
-+	if (bulk)
-+		q->mq_flow_weight = weight / bulk;
++	if (q->mq_hosts_tin < q->tin_cnt)
++		return;
++
++	q->mq_flow_weight = q->mq_hosts_bulk ?
++			    q->mq_hosts_weight / q->mq_hosts_bulk :
++			    CAKE_MQ_FLOW_WEIGHT;
++	q->mq_hosts_busy = false;
 +}
++
 +
 +/* Split the cake_mq rate between the instances of the TX queues. An instance
 + * is backlogged when it sends nearly all of its rate or holds more than
@@ -400,18 +454,14 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  static struct sk_buff *cake_dequeue(struct Qdisc *sch)
  {
  	struct cake_sched_data *q = qdisc_priv(sch);
-@@ -2026,32 +2226,76 @@ static struct sk_buff *cake_dequeue(stru
- 
- 	if (q->config->is_shared && q->rate_ns &&
- 	    now - q->last_checked_active >= q->config->sync_time) {
-+		u64 rate = READ_ONCE(q->config->rate_bps);
+@@ -2315,13 +2566,41 @@ static struct sk_buff *cake_dequeue(stru
  		struct net_device *dev = qdisc_dev(sch);
  		struct cake_sched_data *other_priv;
--		u64 new_rate = q->config->rate_bps;
+ 		u64 new_rate = q->config->rate_bps;
 -		u64 other_qlen, other_last_active;
 -		struct Qdisc *other_sch;
 +		u64 elapsed = now - q->last_checked_active;
-+		u64 est, weights, new_rate = rate, reserved = 0;
++		u64 est, weights, reserved = 0;
 +		u32 weight = 0;
  		u32 num_active_qs = 1;
 +		struct Qdisc *other_sch;
@@ -431,10 +481,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 +			     sch->qstats.backlog *
 +			     (NSEC_PER_SEC / CAKE_MQ_RATE_TAU) >= q->mq_alloc;
 +
-+		if (now - q->mq_hosts_checked >= CAKE_MQ_HOSTS_TIME) {
-+			cake_mq_count_hosts(sch, now);
-+			q->mq_hosts_checked = now;
-+		}
++		cake_mq_count_hosts(sch, now);
 +
 +		for (i = 0; i < q->tin_cnt; i++)
 +			weight += q->tins[i].bulk_flow_count;
@@ -446,11 +493,12 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  
 +		weights = weight;
  		for (ntx = 0; ntx < dev->num_tx_queues; ntx++) {
+ 			struct netdev_queue *txq = netdev_get_tx_queue(dev, ntx);
 +			u64 other_rate;
-+
- 			other_sch = rcu_dereference(netdev_get_tx_queue(dev, ntx)->qdisc_sleeping);
- 			other_priv = qdisc_priv(other_sch);
  
+ 			other_sch = rcu_dereference_bh(txq->qdisc_sleeping);
+ 			other_priv = qdisc_priv(other_sch);
+@@ -2329,17 +2608,30 @@ static struct sk_buff *cake_dequeue(stru
  			if (other_priv == q)
  				continue;
  
@@ -478,7 +526,8 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
 +						       weight, weights);
 +		else
 +			new_rate = 0;
-+		new_rate = max3(new_rate, rate >> CAKE_MQ_MIN_SHIFT, 1ULL);
++		new_rate = max3(new_rate,
++				q->config->rate_bps >> CAKE_MQ_MIN_SHIFT, 1ULL);
  
  		cake_configure_rates(sch, new_rate, true);
 +		q->mq_alloc = new_rate;
@@ -486,7 +535,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  		q->last_checked_active = now;
  		WRITE_ONCE(q->active_queues, num_active_qs);
  	}
-@@ -2167,13 +2411,13 @@ retry:
+@@ -2454,13 +2746,13 @@ retry:
  				cake_inc_srchost_bulk_flow_count(b, flow, q->config->flow_mode);
  				cake_inc_dsthost_bulk_flow_count(b, flow, q->config->flow_mode);
  
@@ -502,7 +551,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  			}
  		}
  
-@@ -2212,7 +2456,7 @@ retry:
+@@ -2507,7 +2799,7 @@ retry:
  					WRITE_ONCE(b->sparse_flow_count, b->sparse_flow_count - 1);
  					WRITE_ONCE(b->decaying_flow_count, b->decaying_flow_count + 1);
  				}
@@ -511,7 +560,7 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  			} else {
  				/* remove empty queue from the flowchain */
  				list_del_init(&flow->flowchain);
-@@ -2227,7 +2471,7 @@ retry:
+@@ -2522,7 +2814,7 @@ retry:
  				} else {
  					WRITE_ONCE(b->decaying_flow_count, b->decaying_flow_count - 1);
  				}
@@ -520,3 +569,11 @@ cake_dequeue() so that hack-6.18/710 keeps its context.
  			}
  			goto begin;
  		}
+@@ -3219,6 +3511,7 @@ static int cake_init(struct Qdisc *sch,
+ 	qd->min_adjlen = ~0;
+ 	qd->active_queues = 0;
+ 	qd->last_checked_active = 0;
++	qd->mq_flow_weight = CAKE_MQ_FLOW_WEIGHT;
+ 
+ 	return 0;
+ }
