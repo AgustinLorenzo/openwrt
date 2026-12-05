@@ -66,6 +66,7 @@ struct nss_br_conn {
 	struct nf_conn *ct;
 	struct nss_flow_br_dir dir[IP_CT_DIR_MAX];
 	int ifindex[IP_CT_DIR_MAX];
+	int br_ifindex[IP_CT_DIR_MAX];
 	u8 smac[IP_CT_DIR_MAX][ETH_ALEN];
 	u8 seen;
 	u8 state;
@@ -148,7 +149,7 @@ static unsigned int nss_br_hook(void *priv, struct sk_buff *skb,
 				const struct nf_hook_state *state)
 {
 	struct nss_flow_br_dir in = {};
-	struct net_device *rin, *rout;
+	struct net_device *rin, *rout, *master;
 	enum ip_conntrack_info ctinfo;
 	u16 vid, vtpid;
 	struct nss_br_conn *e;
@@ -214,6 +215,8 @@ static unsigned int nss_br_hook(void *priv, struct sk_buff *skb,
 	ether_addr_copy(in.dmac, eth_hdr(skb)->h_dest);
 	e->dir[dir] = in;
 	e->ifindex[dir] = state->in->ifindex;
+	master = netdev_master_upper_dev_get_rcu(state->in);
+	e->br_ifindex[dir] = master ? master->ifindex : 0;
 	ether_addr_copy(e->smac[dir], eth_hdr(skb)->h_source);
 	if (dir == IP_CT_DIR_ORIGINAL)
 		e->priority = min_t(u32, skb->priority, NSS_BR_MAX_PRIORITY);
@@ -302,26 +305,33 @@ static void nss_br_push(struct nss_br_conn *e)
 	WRITE_ONCE(e->state, NSS_BR_PUSHED);
 }
 
-/* Whether the bridge port a direction entered by still stands on the device
- * and tag its rule was built with: a VLAN port is resolved as nss_br_check()
- * did, as the firmware knows only the device under it.
+/* Whether the bridge port a direction entered by is still a port of the same
+ * bridge and stands on the device, tag and MTU its rule was built with: a VLAN
+ * port is resolved as nss_br_check() did, as the firmware knows only the
+ * device under it.
  */
-static bool nss_br_port_same(int ifindex, const struct nss_flow_br_dir *dir)
+static bool nss_br_port_same(const struct nss_br_conn *e, int d)
 {
-	struct net_device *dev;
+	const struct nss_flow_br_dir *dir = &e->dir[d];
+	struct net_device *port, *master, *dev = NULL;
+	u32 port_mtu = 0, mtu;
 	int real = 0;
 	u16 vid, vtpid;
-	u32 mtu;
 
 	rcu_read_lock();
-	dev = dev_get_by_index_rcu(&init_net, ifindex);
-	if (dev)
-		dev = nss_br_real(dev, &vid, &vtpid);
+	port = dev_get_by_index_rcu(&init_net, e->ifindex[d]);
+	master = port ? netdev_master_upper_dev_get_rcu(port) : NULL;
+	if (master && netif_is_bridge_port(port) &&
+	    master->ifindex == e->br_ifindex[d]) {
+		dev = nss_br_real(port, &vid, &vtpid);
+		port_mtu = port->mtu;
+	}
 	if (dev && vid == dir->vid && vtpid == dir->vtpid)
 		real = dev->ifindex;
 	rcu_read_unlock();
 
-	return real && nss_flow_ifnum(nss_br_core, real, &mtu) == dir->ifnum;
+	return real && nss_flow_ifnum(nss_br_core, real, &mtu) == dir->ifnum &&
+	       min(mtu, port_mtu) == dir->mtu;
 }
 
 /* What one pushed connection needs: a refreshed entry while the firmware
@@ -333,7 +343,7 @@ static int nss_br_keep(struct nss_br_conn *e)
 	int d;
 
 	for (d = 0; d < IP_CT_DIR_MAX; d++)
-		if (!nss_br_port_same(e->ifindex[d], &e->dir[d]))
+		if (!nss_br_port_same(e, d))
 			return NSS_BR_GONE;
 
 	used = nss_flow_br_used(e->ct);
