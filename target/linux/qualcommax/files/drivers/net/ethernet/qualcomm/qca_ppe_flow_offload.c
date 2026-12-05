@@ -768,6 +768,28 @@ static void ppe_l3_if_route_init(struct qca_ppe_priv *priv, u32 idx, u32 mtu)
 	ppe_l3_if_mtu_set(priv, idx, mtu);
 }
 
+/* A VSI's ingress interface, numbered as the VSI, is programmed with the first
+ * user and cleared with the last.
+ */
+static void ppe_l3_if_get(struct qca_ppe_priv *priv, u32 l3_if, u32 mtu)
+{
+	if (priv->l3_if_ref[l3_if]++)
+		return;
+
+	ppe_l3_if_route_init(priv, l3_if, mtu);
+	regmap_write(priv->regmap, PPE_L3_VSI_TBL(l3_if),
+		     PPE_L3_VSI_IF_VALID | FIELD_PREP(PPE_L3_VSI_IF_INDEX, l3_if));
+}
+
+static void ppe_l3_if_put(struct qca_ppe_priv *priv, u32 l3_if)
+{
+	if (--priv->l3_if_ref[l3_if])
+		return;
+
+	regmap_write(priv->regmap, PPE_L3_VSI_TBL(l3_if), 0);
+	ppe_tbl_clear(priv, PPE_IN_L3_IF_TBL(l3_if), PPE_L3_IF_WORDS);
+}
+
 /**
  * ppe_flow_port_l3_if_init - program a user port's own L3 interface
  * @priv: the switch
@@ -798,6 +820,9 @@ void ppe_flow_port_l3_if_mtu(struct qca_ppe_priv *priv, int port, int mtu)
 	ppe_l3_if_mtu_set(priv, PPE_PORT_L3_IF(port), mtu + ETH_HLEN);
 }
 
+static int ppe_flow_ingress_l3_if(struct qca_ppe_priv *priv, int iport,
+				  u16 vid);
+
 static int ppe_uplink_find(struct qca_ppe_priv *priv, int port, u16 vid,
 			   u16 svid)
 {
@@ -815,19 +840,20 @@ static int ppe_uplink_find(struct qca_ppe_priv *priv, int port, u16 vid,
  * direction of an offloaded connection reaches the flow lookup on its inner
  * tuple.
  *
- * A dedicated VSI keeps the uplink out of any L2 domain: the ingress VLAN is
- * classified into it with the 802.1Q tag stripped, and the VSI carries a routing
- * L3 interface holding the router's MAC. A frame that misses the flow table is
- * still forwarded to the CPU, with the tag the hardware stripped re-added on
- * that path, so the software stack sees on-wire frames throughout. The MRU
- * leaves room for the tag and a PPPoE header whether or not either is there.
+ * A dedicated VSI keeps a tagged uplink out of any L2 domain: the ingress VLAN
+ * is classified into it with the 802.1Q tag stripped, and the VSI carries a
+ * routing L3 interface holding the router's MAC. A frame that misses the flow
+ * table is still forwarded to the CPU, with the tag the hardware stripped
+ * re-added on that path, so the software stack sees on-wire frames throughout.
+ * The MRU leaves room for the tag and a PPPoE header whether or not either is
+ * there. An untagged uplink, which only PPPoE makes, has no VSI of its own.
  */
 static int ppe_uplink_get(struct qca_ppe_priv *priv, int port, u16 vid,
 			  u16 svid, const u8 *mac, u32 mtu)
 {
 	u32 words[PPE_MY_MAC_WORDS] = {};
 	struct ppe_uplink *up;
-	int i, vsi, xlt = -1, ret;
+	int i, vsi = -1, l3_if, xlt = -1, ret;
 
 	i = ppe_uplink_find(priv, port, vid, svid);
 	if (i >= 0) {
@@ -850,12 +876,29 @@ static int ppe_uplink_get(struct qca_ppe_priv *priv, int port, u16 vid,
 			return xlt;
 	}
 
-	vsi = ppe_vsi_alloc(priv);
-	if (vsi < 0) {
-		ret = vsi;
-		goto err_xlt;
+	if (vid || svid) {
+		vsi = ppe_vsi_alloc(priv);
+		if (vsi < 0) {
+			ret = vsi;
+			goto err_xlt;
+		}
+		ppe_vsi_member_set(priv, vsi,
+				   BIT(port) | BIT(QCA_PPE_CPU_PORT));
+		l3_if = vsi;
+	} else {
+		/* Nothing tells the port's untagged frames apart, and the
+		 * flowtable's key does not say which of its flows came in
+		 * over PPPoE: the session routes on the interface the port's
+		 * other untagged frames resolve, so that every flow from the
+		 * port is keyed on the one interface its frames reach.
+		 */
+		l3_if = ppe_flow_ingress_l3_if(priv, port, 0);
+		if (l3_if < 0)
+			return l3_if;
+		if (l3_if < PPE_VSI_MAX)
+			ppe_l3_if_get(priv, l3_if,
+				      priv->port_br_dev[port]->mtu + ETH_HLEN);
 	}
-	ppe_vsi_member_set(priv, vsi, BIT(port) | BIT(QCA_PPE_CPU_PORT));
 
 	ppe_entry_set(words, PPE_MY_MAC_ADDR_OFF, PPE_MY_MAC_ADDR_LEN,
 		      ether_addr_to_u64(mac));
@@ -863,14 +906,18 @@ static int ppe_uplink_get(struct qca_ppe_priv *priv, int port, u16 vid,
 	ret = ppe_res_get(priv->my_mac, PPE_MY_MAC_ENTRIES, words,
 			  PPE_MY_MAC_WORDS);
 	if (ret < 0)
-		goto err_vsi;
+		goto err_l3_if;
 	up->mymac = ret;
 	if (priv->my_mac[ret].refcount == 1)
 		ppe_tbl_write(priv, PPE_MY_MAC_TBL(ret), words, PPE_MY_MAC_WORDS);
 
-	ppe_l3_if_route_init(priv, vsi, mtu + VLAN_ETH_HLEN + PPPOE_SES_HLEN);
-	regmap_write(priv->regmap, PPE_L3_VSI_TBL(vsi),
-		     PPE_L3_VSI_IF_VALID | FIELD_PREP(PPE_L3_VSI_IF_INDEX, vsi));
+	if (vid || svid) {
+		ppe_l3_if_route_init(priv, vsi,
+				     mtu + VLAN_ETH_HLEN + PPPOE_SES_HLEN);
+		regmap_write(priv->regmap, PPE_L3_VSI_TBL(vsi),
+			     PPE_L3_VSI_IF_VALID |
+			     FIELD_PREP(PPE_L3_VSI_IF_INDEX, vsi));
+	}
 
 	if (svid) {
 		ppe_uplink_s_xlt(priv, port, vid, svid, vsi, xlt);
@@ -933,16 +980,43 @@ static int ppe_uplink_get(struct qca_ppe_priv *priv, int port, u16 vid,
 	up->vid = vid;
 	up->svid = svid;
 	up->vsi = vsi;
+	up->l3_if = l3_if;
 	up->xlt = xlt;
 
 	return i;
 
-err_vsi:
-	ppe_vsi_free(priv, vsi);
+err_l3_if:
+	if (vid || svid)
+		ppe_vsi_free(priv, vsi);
+	else if (l3_if < PPE_VSI_MAX)
+		ppe_l3_if_put(priv, l3_if);
 err_xlt:
 	if (xlt >= 0)
 		ppe_xlt_idx_free(priv, &xlt);
 	return ret;
+}
+
+/* An untagged uplink shares the interface the port's untagged frames resolve,
+ * which outlives it: stop terminating PPPoE there once no untagged uplink of a
+ * port that resolves it is left.
+ */
+static void ppe_uplink_pppoe_end(struct qca_ppe_priv *priv,
+				 const struct ppe_uplink *up)
+{
+	u32 w[PPE_L3_IF_WORDS];
+	int i;
+
+	for (i = 0; i < PPE_PPPOE_SESSIONS; i++)
+		if (priv->uplink[i].ref && !priv->uplink[i].vid &&
+		    !priv->uplink[i].svid &&
+		    priv->uplink[i].l3_if == up->l3_if)
+			return;
+
+	for (i = 0; i < PPE_L3_IF_WORDS; i++)
+		regmap_read(priv->regmap, PPE_IN_L3_IF_TBL(up->l3_if) + i * 4,
+			    &w[i]);
+	w[1] &= ~PPE_L3_IF_PPPOE_EN;
+	ppe_tbl_write(priv, PPE_IN_L3_IF_TBL(up->l3_if), w, PPE_L3_IF_WORDS);
 }
 
 static void ppe_uplink_put(struct qca_ppe_priv *priv, int i)
@@ -967,12 +1041,19 @@ static void ppe_uplink_put(struct qca_ppe_priv *priv, int i)
 		regmap_write(priv->regmap, PPE_EG_XLT_ACTION(xlt), 0);
 		regmap_write(priv->regmap, PPE_EG_XLT_ACTION_W1(xlt), 0);
 	}
-	regmap_write(priv->regmap, PPE_L3_VSI_TBL(up->vsi), 0);
-	ppe_tbl_clear(priv, PPE_IN_L3_IF_TBL(up->vsi), PPE_L3_IF_WORDS);
+	if (up->vid || up->svid) {
+		regmap_write(priv->regmap, PPE_L3_VSI_TBL(up->vsi), 0);
+		ppe_tbl_clear(priv, PPE_IN_L3_IF_TBL(up->vsi), PPE_L3_IF_WORDS);
+	} else {
+		ppe_uplink_pppoe_end(priv, up);
+		if (up->l3_if < PPE_VSI_MAX)
+			ppe_l3_if_put(priv, up->l3_if);
+	}
 	if (ppe_res_put(priv->my_mac, up->mymac))
 		ppe_tbl_clear(priv, PPE_MY_MAC_TBL(up->mymac),
 			      PPE_MY_MAC_WORDS);
-	ppe_vsi_free(priv, up->vsi);
+	if (up->vid || up->svid)
+		ppe_vsi_free(priv, up->vsi);
 }
 
 /* Recognise a PPPoE session on its uplink, so the header is parsed through to
@@ -985,7 +1066,7 @@ static int ppe_pppoe_session_get(struct qca_ppe_priv *priv, int up, u16 sid,
 				 const u8 *smac)
 {
 	int port = priv->uplink[up].port;
-	u32 vsi = priv->uplink[up].vsi;
+	u32 l3_if = priv->uplink[up].l3_if;
 	u32 w[PPE_L3_IF_WORDS];
 	int i, free = -1;
 
@@ -1013,9 +1094,10 @@ static int ppe_pppoe_session_get(struct qca_ppe_priv *priv, int up, u16 sid,
 		return -ENOSPC;
 
 	for (i = 0; i < PPE_L3_IF_WORDS; i++)
-		regmap_read(priv->regmap, PPE_IN_L3_IF_TBL(vsi) + i * 4, &w[i]);
+		regmap_read(priv->regmap, PPE_IN_L3_IF_TBL(l3_if) + i * 4,
+			    &w[i]);
 	w[1] |= PPE_L3_IF_PPPOE_EN;
-	ppe_tbl_write(priv, PPE_IN_L3_IF_TBL(vsi), w, PPE_L3_IF_WORDS);
+	ppe_tbl_write(priv, PPE_IN_L3_IF_TBL(l3_if), w, PPE_L3_IF_WORDS);
 
 	priv->pppoe[free].ref = 1;
 	priv->pppoe[free].sid = sid;
@@ -1024,7 +1106,7 @@ static int ppe_pppoe_session_get(struct qca_ppe_priv *priv, int up, u16 sid,
 	regmap_write(priv->regmap, PPE_PPPOE_SESSION(free),
 		     FIELD_PREP(PPE_PPPOE_SESSION_ID, sid) |
 		     FIELD_PREP(PPE_PPPOE_SESSION_PORT_BMP, BIT(port)) |
-		     FIELD_PREP(PPE_PPPOE_SESSION_L3_IF, vsi));
+		     FIELD_PREP(PPE_PPPOE_SESSION_L3_IF, l3_if));
 	regmap_write(priv->regmap, PPE_PPPOE_SESSION_EXT1(free),
 		     get_unaligned_be32(smac));
 	regmap_write(priv->regmap, PPE_PPPOE_SESSION_EXT(free),
@@ -1090,12 +1172,13 @@ static int ppe_flow_ingress_l3_if(struct qca_ppe_priv *priv, int iport,
 static int ppe_flow_src_if(struct qca_ppe_priv *priv, int iport, u16 vid,
 			   u16 svid)
 {
-	int up = ppe_uplink_find(priv, iport, vid, svid);
+	int up = vid || svid ? ppe_uplink_find(priv, iport, vid, svid) :
+				 -ENOENT;
 
 	if (svid)
-		return up >= 0 ? priv->uplink[up].vsi : -EOPNOTSUPP;
+		return up >= 0 ? priv->uplink[up].l3_if : -EOPNOTSUPP;
 
-	return up >= 0 ? priv->uplink[up].vsi :
+	return up >= 0 ? priv->uplink[up].l3_if :
 			 ppe_flow_ingress_l3_if(priv, iport, vid);
 }
 
@@ -1175,9 +1258,10 @@ static int ppe_flow_alloc_ingress(struct qca_ppe_priv *priv, int iport,
 	 * reference rather than programming anything: a sibling flow going away
 	 * must not pull the classification out from under this one. A tag no
 	 * bridge VLAN classifies gets an uplink here, before any flow egresses
-	 * it.
+	 * it. An untagged uplink classifies nothing: its flows take the port's
+	 * interface below.
 	 */
-	ret = ppe_uplink_find(priv, iport, vid, svid);
+	ret = vid || svid ? ppe_uplink_find(priv, iport, vid, svid) : -ENOENT;
 	if (ret >= 0) {
 		priv->uplink[ret].ref++;
 	} else if (sw) {
@@ -1192,7 +1276,7 @@ static int ppe_flow_alloc_ingress(struct qca_ppe_priv *priv, int iport,
 	}
 	if (ret >= 0) {
 		entry->in_uplink = ret;
-		entry->src_if = priv->uplink[ret].vsi;
+		entry->src_if = priv->uplink[ret].l3_if;
 		entry->ivid = vid;
 		entry->isvid = svid;
 		return 0;
@@ -1232,12 +1316,7 @@ static int ppe_flow_alloc_ingress(struct qca_ppe_priv *priv, int iport,
 		return 0;
 
 	entry->l3_if = l3_if;
-	if (priv->l3_if_ref[l3_if]++)
-		return 0;
-
-	ppe_l3_if_route_init(priv, l3_if, l3dev->mtu + ETH_HLEN);
-	regmap_write(priv->regmap, PPE_L3_VSI_TBL(l3_if),
-		     PPE_L3_VSI_IF_VALID | FIELD_PREP(PPE_L3_VSI_IF_INDEX, l3_if));
+	ppe_l3_if_get(priv, l3_if, l3dev->mtu + ETH_HLEN);
 
 	return 0;
 }
@@ -1276,6 +1355,54 @@ static void ppe_flow_drop(struct qca_ppe_priv *priv,
 	ppe_flow_free(priv, entry);
 }
 
+/* Only flows hold an uplink, so dropping every flow that holds one of @mask
+ * releases it, and with it the reference its interface holds.
+ */
+static void ppe_flow_drop_uplinks(struct qca_ppe_priv *priv, unsigned long mask)
+{
+	struct ppe_flow_entry *entry, *tmp;
+
+	if (!mask)
+		return;
+
+	list_for_each_entry_safe(entry, tmp, &priv->flow_list, list)
+		if (entry->uplink >= 0 && mask & BIT(entry->uplink))
+			ppe_flow_drop(priv, entry);
+}
+
+/**
+ * ppe_flow_port_untagged_sync - follow a change of a port's untagged interface
+ * @priv: the switch
+ * @port: the user port
+ *
+ * An untagged uplink routes on the interface the port's untagged frames
+ * resolved when it was made, and its sessions name that interface. Once a
+ * bridge join or leave, a PVID change, a PVID VLAN going away or a change of
+ * VLAN filtering makes the port resolve another, the uplink's flows are
+ * dropped, which releases the uplink; the flowtable rebuilds what is still
+ * live against the interface the port resolves now. Called under flow_lock
+ * and vlan_lock, never from a flow's teardown.
+ */
+void ppe_flow_port_untagged_sync(struct qca_ppe_priv *priv, int port)
+{
+	int l3_if = ppe_flow_ingress_l3_if(priv, port, 0);
+	unsigned long mask = 0;
+	int i;
+
+	lockdep_assert_held(&priv->flow_lock);
+	lockdep_assert_held(&priv->vlan_lock);
+
+	for (i = 0; i < PPE_PPPOE_SESSIONS; i++) {
+		const struct ppe_uplink *up = &priv->uplink[i];
+
+		if (up->ref && up->port == port && !up->vid && !up->svid &&
+		    (int)up->l3_if != l3_if)
+			mask |= BIT(i);
+	}
+
+	ppe_flow_drop_uplinks(priv, mask);
+}
+
 /**
  * ppe_flow_port_l3_if_sync - follow a bridge join or leave of a port
  * @priv: the switch
@@ -1285,7 +1412,8 @@ static void ppe_flow_drop(struct qca_ppe_priv *priv,
  * outside every bridge routes its untagged frames on its own interface, and
  * one in a bridge on the bridge's: the flows keyed on the own interface of a
  * port that joined can never match again. They are dropped, and the flowtable
- * reinstalls whatever is still live against the bridge's interface.
+ * reinstalls whatever is still live against the bridge's interface. The
+ * port's untagged uplink moves with it (ppe_flow_port_untagged_sync()).
  */
 void ppe_flow_port_l3_if_sync(struct qca_ppe_priv *priv, int port)
 {
@@ -1297,12 +1425,12 @@ void ppe_flow_port_l3_if_sync(struct qca_ppe_priv *priv, int port)
 
 	ppe_port_l3_if_set(priv, port, !priv->port_br_dev[port]);
 
-	if (!priv->port_br_dev[port])
-		return;
+	if (priv->port_br_dev[port])
+		list_for_each_entry_safe(entry, tmp, &priv->flow_list, list)
+			if (entry->src_if == l3_if)
+				ppe_flow_drop(priv, entry);
 
-	list_for_each_entry_safe(entry, tmp, &priv->flow_list, list)
-		if (entry->src_if == l3_if)
-			ppe_flow_drop(priv, entry);
+	ppe_flow_port_untagged_sync(priv, port);
 }
 
 /* The ingress L3 interface holds its own MTU and is programmed with the first
@@ -1317,7 +1445,8 @@ static void ppe_flow_l3_mtu_set(struct qca_ppe_priv *priv, int port, int mtu)
 	lockdep_assert_held(&priv->vlan_lock);
 
 	for (i = 0; i < PPE_PPPOE_SESSIONS; i++)
-		if (priv->uplink[i].ref && priv->uplink[i].port == port)
+		if (priv->uplink[i].ref && priv->uplink[i].port == port &&
+		    (priv->uplink[i].vid || priv->uplink[i].svid))
 			ppe_l3_if_mtu_set(priv, priv->uplink[i].vsi,
 					  mtu + VLAN_ETH_HLEN + PPPOE_SES_HLEN);
 
@@ -1486,7 +1615,8 @@ static bool ppe_flow_side_bridged(struct qca_ppe_priv *priv, int port, int sw)
 
 /* Only the flows of one direction change path when its shaper does: those
  * already handed to a shaper of it, and those it would now take, by the rules
- * of ppe_flow_shape().
+ * of ppe_flow_shape(). A download flow is also taken by the port it enters
+ * on: one of an untagged uplink holds no uplink (in_uplink stays -1).
  */
 static void ppe_flow_shaper_drop(struct qca_ppe_priv *priv, bool upload)
 {
@@ -1505,6 +1635,8 @@ static void ppe_flow_shaper_drop(struct qca_ppe_priv *priv, bool upload)
 		else
 			hit = entry->xdev & PPE_XDEV_DL ||
 			      entry->in_uplink >= 0 ||
+			      (entry->iport == priv->ul_port &&
+			       entry->isw == priv->ul_sw) ||
 			      !ppe_flow_side_bridged(priv, entry->iport,
 						     entry->isw);
 		if (hit)
@@ -2025,11 +2157,8 @@ static void ppe_flow_free_ingress(struct qca_ppe_priv *priv,
 		return;
 	}
 
-	if (entry->l3_if >= 0 && !--priv->l3_if_ref[entry->l3_if]) {
-		regmap_write(priv->regmap, PPE_L3_VSI_TBL(entry->l3_if), 0);
-		ppe_tbl_clear(priv, PPE_IN_L3_IF_TBL(entry->l3_if),
-			      PPE_L3_IF_WORDS);
-	}
+	if (entry->l3_if >= 0)
+		ppe_l3_if_put(priv, entry->l3_if);
 
 	if (ppe_res_put(priv->my_mac, entry->my_mac))
 		ppe_tbl_clear(priv, PPE_MY_MAC_TBL(entry->my_mac),
@@ -2095,6 +2224,8 @@ void ppe_flow_drop_fw(struct qca_ppe_priv *priv)
 void ppe_flow_purge_vsi(struct qca_ppe_priv *priv, u32 vsi)
 {
 	struct ppe_flow_entry *entry, *tmp;
+	unsigned long mask = 0;
+	int i;
 
 	lockdep_assert_held(&priv->flow_lock);
 
@@ -2104,6 +2235,15 @@ void ppe_flow_purge_vsi(struct qca_ppe_priv *priv, u32 vsi)
 
 		ppe_flow_drop(priv, entry);
 	}
+
+	/* An untagged uplink routing on the VSI's interface holds a reference
+	 * on it through its upload flows, which match elsewhere.
+	 */
+	for (i = 0; i < PPE_PPPOE_SESSIONS; i++)
+		if (priv->uplink[i].ref && !priv->uplink[i].vid &&
+		    !priv->uplink[i].svid && priv->uplink[i].l3_if == vsi)
+			mask |= BIT(i);
+	ppe_flow_drop_uplinks(priv, mask);
 }
 
 /* A flow that ingresses on the uplink's port and VLAN and was installed before
@@ -2119,7 +2259,7 @@ static void ppe_flow_purge_ingress(struct qca_ppe_priv *priv,
 	list_for_each_entry_safe(entry, tmp, &priv->flow_list, list) {
 		if (entry->iport != up->port || entry->ivid != up->vid ||
 		    entry->isvid != up->svid ||
-		    entry->src_if == up->vsi)
+		    entry->src_if == up->l3_if)
 			continue;
 
 		ppe_flow_drop(priv, entry);
