@@ -3195,11 +3195,13 @@ static bool ppe_flow_fw_carries(struct qca_ppe_priv *priv, int ifindex)
 
 /* Encode the flow entry and its host half. The key is always the tuple as the
  * packet arrives: the destination address in the flow entry, the source address
- * in the host entry.
+ * in the host entry. A flow whose frames ppe_flow_xmit() sends on (@host) is
+ * queued apart from the rest of the CPU port's traffic, on queues the host
+ * receives itself even when the NSS firmware drains the others.
  */
 static void ppe_flow_encode(struct ppe_flow_data *data, bool v6, bool snat,
-			    bool dnat, bool steer, u32 nexthop, u32 src_if,
-			    u32 *fw, u32 *hw)
+			    bool dnat, bool steer, bool host, u32 nexthop,
+			    u32 src_if, u32 *fw, u32 *hw)
 {
 	u32 fwd;
 
@@ -3220,6 +3222,9 @@ static void ppe_flow_encode(struct ppe_flow_data *data, bool v6, bool snat,
 		      PPE_FLOW_AGE_MAX);
 	ppe_entry_set(fw, PPE_FLOW_E_PRI_PROFILE_OFF,
 		      PPE_FLOW_E_PRI_PROFILE_LEN, data->priority);
+	if (host)
+		ppe_entry_set(fw, PPE_FLOW_E_SERVICE_CODE_OFF,
+			      PPE_FLOW_E_SERVICE_CODE_LEN, PPE_SC_HOST_FLOW);
 
 	fwd = steer ? PPE_FLOW_FWD_BRIDGE : snat ? PPE_FLOW_FWD_SNAT :
 	      dnat ? PPE_FLOW_FWD_DNAT : PPE_FLOW_FWD_ROUTE;
@@ -3668,8 +3673,13 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 		}
 	}
 
-	ppe_flow_encode(&data, v6, snat, dnat, steer, entry->nexthop,
-			entry->src_if, fw, hw);
+	/* Only the frames that come to the CPU for ppe_flow_xmit(): a shaped
+	 * virtual port's upload has a device too, but leaves by the uplink's
+	 * port, and a steered flow's frames are the firmware's.
+	 */
+	ppe_flow_encode(&data, v6, snat, dnat, steer,
+			!steer && entry->oport == QCA_PPE_CPU_PORT,
+			entry->nexthop, entry->src_if, fw, hw);
 
 	nfw = v6 ? PPE_FLOW_ENTRY_WORDS_V6 : PPE_FLOW_ENTRY_WORDS_V4;
 	nhw = v6 ? PPE_HOST_ENTRY_WORDS_V6 : PPE_HOST_ENTRY_WORDS_V4;

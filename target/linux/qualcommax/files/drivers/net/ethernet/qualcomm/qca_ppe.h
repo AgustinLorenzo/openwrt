@@ -15,6 +15,7 @@
 #include <linux/types.h>
 #include <linux/wait.h>
 #include <linux/io.h>
+#include <linux/qca_edma.h>
 #include <net/dsa.h>
 
 #define QCA_PPE_MAX_PORTS		8
@@ -543,6 +544,14 @@
 #define PPE_FDB_RD_OP_DATA1		(PPE_L2_BASE + 0x264)
 #define PPE_FDB_RD_OP_DATA2		(PPE_L2_BASE + 0x268)
 
+/* Per service code: a valid port names the frame's destination, or with
+ * DIR_SRC its source.
+ */
+#define PPE_IN_L2_SERVICE_TBL(sc)	(PPE_L2_BASE + 0x4000 + (sc) * 0x10)
+#define   PPE_IN_L2_SC_DST_VALID	BIT(0)
+#define   PPE_IN_L2_SC_DST_PORT		GENMASK(4, 1)
+#define   PPE_IN_L2_SC_DIR_SRC		BIT(5)
+
 #define PPE_MIRROR_ANALYZER		(PPE_L2_BASE + 0x40)
 #define   PPE_MIRROR_IN_ANALYZER	GENMASK(5, 0)
 #define   PPE_MIRROR_EG_ANALYZER	GENMASK(13, 8)
@@ -831,6 +840,8 @@
 #define   PPE_FLOW_E_IPV6_OFF		140
 #define   PPE_FLOW_E_PRI_PROFILE_OFF	63
 #define   PPE_FLOW_E_PRI_PROFILE_LEN	5
+#define   PPE_FLOW_E_SERVICE_CODE_OFF	68
+#define   PPE_FLOW_E_SERVICE_CODE_LEN	8
 
 #define   PPE_FLOW_E_TYPE_IPV6		BIT(1)
 #define PPE_IN_NEXTHOP_TBL(i)		(PPE_L3_BASE + 0x60000 + (i) * 0x10)
@@ -1247,6 +1258,14 @@
 #define PPE_EG_UNMODIFIED		2
 
 #define PPE_MAX_SERVICE_CODES		256
+/* The service code of the frames a flow entry routes to the CPU port for
+ * ppe_flow_xmit(). Its L2 entry names the CPU port as the destination, and the
+ * queue map puts the frames on the CPU port's flow queues, QCA_EDMA_FLOW_QUEUE
+ * on, apart from the rest of the CPU port's traffic. QCA's nss-ppe gives code
+ * 17 the same use, a flow redirected to a host core with the CPU port as its
+ * destination; nothing else in this driver sets it.
+ */
+#define PPE_SC_HOST_FLOW		17
 #define PPE_MAX_CPU_CODES		256
 #define PPE_MAX_VPORT			256
 
