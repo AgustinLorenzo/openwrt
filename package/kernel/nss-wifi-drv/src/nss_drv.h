@@ -395,7 +395,6 @@ struct nss_core {
 	struct clk **aux_clks;
 	int num_aux_clks;
 	unsigned long phys_armed;
-	struct work_struct arm;
 	/* Buffers the host lends this core, and the firmware's high-water
 	 * mark: the two are kept equal because the firmware hands back
 	 * whatever it holds above its mark.
