@@ -50,8 +50,7 @@ define Build/InstallDev
 endef
 
 define KernelPackage/nss-wifi-drv/install
-	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/hotplug.d/net
-	$(INSTALL_BIN) ./files/nss-wifi.hotplug $(1)/etc/hotplug.d/net/30-nss-wifi-flowtable
+	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d
 	$(INSTALL_CONF) ./files/nss-wifi.config $(1)/etc/config/nss-wifi
 	$(INSTALL_BIN) ./files/nss-wifi.init $(1)/etc/init.d/nss-wifi
 	$(INSTALL_DIR) $(1)/etc/uci-defaults $(1)/usr/share/nss-wifi
