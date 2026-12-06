@@ -10,7 +10,6 @@ station's packet, byte, retry and failure statistics. Mesh peers get no
 status, because the mesh path metric is built from the rates of reported
 frames and an aggregate count carries none.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/core.h
