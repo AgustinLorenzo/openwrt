@@ -245,7 +245,8 @@ static int nss_flow_reject_at(enum nss_flow_reject why, int ret,
 void nss_flow_bind(struct nss_core *core)
 {
 	guard(mutex)(&nss_flow_lock);
-	nss_flow_core = core;
+	/* nss_flow_takes() reads it under RCU only. */
+	WRITE_ONCE(nss_flow_core, core);
 }
 
 /* The connection an offer belongs to.
@@ -331,40 +332,52 @@ static bool nss_flow_is_wireless(int ifindex)
 /* A connection this firmware may carry has a station or a modem at one end;
  * between two switch ports the switch carries it.
  */
-bool nss_flow_is_ours(int ifindex)
+static bool nss_flow_is_ours(int ifindex)
 {
 	return nss_flow_is_wireless(ifindex) || nss_redir_bound(ifindex);
 }
 
+/* Why an offer was not taken, and the detail nss_flow_reject_at() records. */
+struct nss_flow_why {
+	enum nss_flow_reject why;
+	u32 detail;
+};
+
+static int nss_flow_refuse(struct nss_flow_why *w, enum nss_flow_reject why,
+			   int ret, u32 detail)
+{
+	w->why = why;
+	w->detail = detail;
+
+	return ret;
+}
+
 /* Everything the firmware is told about one direction, out of that
- * direction's own offer.
+ * direction's own offer. Nothing is recorded, so that an offer the switch
+ * driver asks about is judged the same way.
  */
-static int nss_flow_take_dir(struct nss_core *core, struct nss_flow_entry *e,
-			     enum flow_offload_tuple_dir dir,
-			     struct flow_cls_offload *f)
+static int nss_flow_parse_dir(struct nss_core *core, struct nss_flow_dir *d,
+			      u32 *priority, struct flow_cls_offload *f,
+			      struct nss_flow_why *w)
 {
 	struct flow_rule *rule = flow_cls_offload_flow_rule(f);
-	struct nss_flow_dir *d = &e->dir[dir];
 	struct flow_match_meta meta;
 	struct flow_action_entry *act;
 	struct net_device *out = NULL;
 	struct ethhdr eth = {};
 	int i;
 
-	/* A refresh offers the same direction again. */
 	*d = (struct nss_flow_dir){};
 
 	if (!flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_META))
-		return nss_flow_reject_at(NSS_FLOW_REJECT_KEY, -EOPNOTSUPP, f, 0);
+		return nss_flow_refuse(w, NSS_FLOW_REJECT_KEY, -EOPNOTSUPP, 0);
 
 	flow_rule_match_meta(rule, &meta);
 	d->ifindex = meta.key->ingress_ifindex;
 	d->ifnum = nss_flow_ifnum(core, meta.key->ingress_ifindex, &d->mtu);
-	if (d->ifnum < 0) {
-		nss_flow_last_ifindex = meta.key->ingress_ifindex;
-		return nss_flow_reject_at(NSS_FLOW_REJECT_INTERFACE, d->ifnum, f,
-					  meta.key->ingress_ifindex);
-	}
+	if (d->ifnum < 0)
+		return nss_flow_refuse(w, NSS_FLOW_REJECT_INTERFACE, d->ifnum,
+				       meta.key->ingress_ifindex);
 
 	flow_action_for_each(i, act, &rule->action) {
 		switch (act->id) {
@@ -376,23 +389,21 @@ static int nss_flow_take_dir(struct nss_core *core, struct nss_flow_entry *e,
 			 * a header rather than out of the action.
 			 */
 			if (act->mangle.offset > sizeof(eth) - sizeof(u32))
-				return nss_flow_reject_at(NSS_FLOW_REJECT_ACTION,
-							  -EOPNOTSUPP, f,
-							  act->id);
+				return nss_flow_refuse(w, NSS_FLOW_REJECT_ACTION,
+						       -EOPNOTSUPP, act->id);
 			*(u32 *)((u8 *)&eth + act->mangle.offset) =
 				(*(u32 *)((u8 *)&eth + act->mangle.offset) &
 				 ~act->mangle.mask) | act->mangle.val;
 			break;
 		case FLOW_ACTION_PRIORITY:
-			e->priority = min_t(u32, act->priority,
-					    NSS_FLOW_MAX_PRIORITY);
+			*priority = min_t(u32, act->priority,
+					  NSS_FLOW_MAX_PRIORITY);
 			break;
 		case FLOW_ACTION_VLAN_PUSH:
 			/* One tag: the rule has one VLAN slot per side. */
 			if (d->vtpid)
-				return nss_flow_reject_at(NSS_FLOW_REJECT_ACTION,
-							  -EOPNOTSUPP, f,
-							  act->id);
+				return nss_flow_refuse(w, NSS_FLOW_REJECT_ACTION,
+						       -EOPNOTSUPP, act->id);
 			d->vid = act->vlan.vid;
 			d->vtpid = ntohs(act->vlan.proto);
 			break;
@@ -415,8 +426,8 @@ static int nss_flow_take_dir(struct nss_core *core, struct nss_flow_entry *e,
 					    "flow declined: action %d, ingress %d\n",
 					    act->id,
 					    meta.key->ingress_ifindex);
-			return nss_flow_reject_at(NSS_FLOW_REJECT_ACTION,
-						  -EOPNOTSUPP, f, act->id);
+			return nss_flow_refuse(w, NSS_FLOW_REJECT_ACTION,
+					       -EOPNOTSUPP, act->id);
 		}
 	}
 
@@ -433,7 +444,7 @@ static int nss_flow_take_dir(struct nss_core *core, struct nss_flow_entry *e,
 	}
 
 	if (!is_valid_ether_addr(eth.h_dest))
-		return nss_flow_reject_at(NSS_FLOW_REJECT_NO_MAC, -EOPNOTSUPP, f, 0);
+		return nss_flow_refuse(w, NSS_FLOW_REJECT_NO_MAC, -EOPNOTSUPP, 0);
 
 	/* The address this direction delivers to is the one the firmware
 	 * needs for the connection's other half.
@@ -443,6 +454,24 @@ static int nss_flow_take_dir(struct nss_core *core, struct nss_flow_entry *e,
 	d->seen = true;
 
 	return 0;
+}
+
+static int nss_flow_take_dir(struct nss_core *core, struct nss_flow_entry *e,
+			     enum flow_offload_tuple_dir dir,
+			     struct flow_cls_offload *f)
+{
+	struct nss_flow_why w;
+	int ret;
+
+	/* A refresh offers the same direction again. */
+	ret = nss_flow_parse_dir(core, &e->dir[dir], &e->priority, f, &w);
+	if (!ret)
+		return 0;
+
+	if (w.why == NSS_FLOW_REJECT_INTERFACE)
+		nss_flow_last_ifindex = w.detail;
+
+	return nss_flow_reject_at(w.why, ret, f, w.detail);
 }
 
 static void nss_flow_mac(u16 out[3], const u8 *mac)
@@ -580,6 +609,19 @@ void nss_flow_pppoe_drop(struct nss_core *core, int if_num)
 	}
 }
 
+/* Whether the connection's encapsulation, as each direction pushes it, is one
+ * a rule is given for: at most one PPPoE side, and a VLAN only beside one.
+ */
+static bool nss_flow_encap_ok(const struct nss_flow_dir *o,
+			      const struct nss_flow_dir *r)
+{
+	/* ponytail: VLAN without PPPoE is not offloaded yet */
+	if (o->pppoe == r->pppoe)
+		return !o->pppoe && !o->vtpid && !r->vtpid;
+
+	return true;
+}
+
 /* The session the PPPoE side of @e rides on. The direction that pushes the
  * PPPoE header carries the concentrator's address as its destination and
  * ours as its source.
@@ -596,10 +638,10 @@ static int nss_flow_pppoe_take(struct nss_core *core, struct nss_flow_entry *e)
 	if (e->pppoe)
 		return 0;
 
-	if (o->pppoe == r->pppoe) {
-		/* ponytail: VLAN without PPPoE is not offloaded yet */
-		return (o->pppoe || o->vtpid || r->vtpid) ? -EOPNOTSUPP : 0;
-	}
+	if (!nss_flow_encap_ok(o, r))
+		return -EOPNOTSUPP;
+	if (o->pppoe == r->pppoe)
+		return 0;
 
 	push = o->pppoe ? o : r;
 	wan = o->pppoe ? r : o;
@@ -1054,6 +1096,71 @@ drop:
 	nss_flow_forget(core, e);
 
 	return ret;
+}
+
+/**
+ * nss_flow_takes - whether the firmware gets a rule for a connection
+ * @f: a flowtable offer of one direction of the connection
+ *
+ * What nss_flow_replace() refuses before the firmware is asked, judged from
+ * this one offer: the switch driver steers a direction to the firmware only
+ * for a connection it holds a rule for. The other direction pushes the tags
+ * this one arrives with, as the kernel builds its offer from this direction's
+ * tuple (nf_flow_rule_route_common()). Called under RCU.
+ *
+ * Return: true if no such refusal applies.
+ */
+bool nss_flow_takes(struct flow_cls_offload *f)
+{
+	enum flow_offload_tuple_dir dir = nss_flow_dir_of(f->cookie);
+	struct flow_offload *flow = nss_flow_of(f->cookie);
+	const struct flow_offload_tuple *t = &flow->tuplehash[dir].tuple;
+	int other = flow->tuplehash[!dir].tuple.iifidx;
+	struct nss_core *core = READ_ONCE(nss_flow_core);
+	struct flow_rule *rule = flow_cls_offload_flow_rule(f);
+	struct nss_flow_dir d[FLOW_OFFLOAD_DIR_MAX];
+	struct flow_match_basic basic;
+	struct nss_flow_why w;
+	u32 priority, mtu;
+	int i;
+
+	if (!core || !flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_BASIC) ||
+	    nss_flow_parse_dir(core, &d[dir], &priority, f, &w))
+		return false;
+
+	if (!nss_flow_is_ours(d[dir].ifindex) && !nss_flow_is_ours(other))
+		return false;
+
+	flow_rule_match_basic(rule, &basic);
+	if (basic.key->n_proto == htons(ETH_P_IPV6) &&
+	    (test_bit(NF_FLOW_SNAT, &flow->flags) ||
+	     test_bit(NF_FLOW_DNAT, &flow->flags)))
+		return false;
+
+	d[!dir] = (struct nss_flow_dir){};
+	if (nss_flow_ifnum(core, other, &mtu) < 0)
+		return false;
+
+	for (i = 0; i < t->encap_num; i++) {
+		if (t->in_vlan_ingress & BIT(i))
+			continue;
+
+		switch (t->encap[i].proto) {
+		case htons(ETH_P_PPP_SES):
+			d[!dir].pppoe = true;
+			break;
+		case htons(ETH_P_8021Q):
+			if (d[!dir].vtpid)
+				return false;
+			d[!dir].vtpid = ETH_P_8021Q;
+			break;
+		default:
+			return false;
+		}
+	}
+
+	return nss_flow_encap_ok(&d[FLOW_OFFLOAD_DIR_ORIGINAL],
+				 &d[FLOW_OFFLOAD_DIR_REPLY]);
 }
 
 static int nss_flow_destroy(struct nss_core *core, struct flow_cls_offload *f)
