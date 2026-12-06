@@ -532,7 +532,8 @@ void nss_phys_arm_ports(struct nss_core *core);
 void nss_phys_event(struct nss_core *core, unsigned long event,
 		    struct net_device *dev);
 void nss_flow_bind(struct nss_core *core);
-bool nss_flow_is_ours(int ifindex);
+struct flow_cls_offload;
+bool nss_flow_takes(struct flow_cls_offload *f);
 int nss_flow_ifnum(struct nss_core *core, int ifindex, u32 *mtu);
 int nss_flow_pppoe_hold(struct nss_core *core, u16 sid, const u8 *server,
 			const u8 *local, int port, u32 mtu, u32 tag);

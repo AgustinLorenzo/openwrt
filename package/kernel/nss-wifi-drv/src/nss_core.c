@@ -907,7 +907,7 @@ static int nss_core_boot(struct nss_core *core)
 	if (ret)
 		dev_err(core->dev, "PPE tables not restored: %d\n", ret);
 
-	ret = qca_ppe_fw_carrier_set(core->conduit, nss_flow_is_ours);
+	ret = qca_ppe_fw_carrier_set(core->conduit, nss_flow_takes);
 	if (ret)
 		dev_err(core->dev, "flows not steered to the firmware: %d\n", ret);
 

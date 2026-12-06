@@ -3880,21 +3880,18 @@ static void ppe_flow_entry_destroy(struct qca_ppe_priv *priv,
 	ppe_flow_free_ingress(priv, entry);
 }
 
-/* Whether the NSS firmware forwards to or from the device of @ifindex, which
- * is then not a switch port. The firmware's driver looks the ifindex up in the
- * initial namespace.
+/* Whether the NSS firmware forwards the connection @f is a direction of: its
+ * driver installs a rule for it.
  */
-static bool ppe_flow_fw_carries(struct qca_ppe_priv *priv, int ifindex)
+static bool ppe_flow_fw_takes(struct qca_ppe_priv *priv,
+			      struct flow_cls_offload *f)
 {
-	bool (*carries)(int ifindex);
-
-	if (ppe_flow_port_by_ifindex(priv, &init_net, ifindex) >= 0)
-		return false;
+	bool (*takes)(struct flow_cls_offload *f);
 
 	guard(rcu)();
-	carries = rcu_dereference(priv->fw_carries);
+	takes = rcu_dereference(priv->fw_takes);
 
-	return carries && carries(ifindex);
+	return takes && takes(f);
 }
 
 /* Encode the flow entry and its host half. The key is always the tuple as the
@@ -4014,7 +4011,6 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 	const struct ppe_sw_port *sp = NULL;
 	bool snat, dnat, v6, steer, uplink_in = false;
 	int i, ret, nfw, nhw, iport;
-	int iifindex;
 	u8 vp = 0;
 
 	guard(mutex)(&priv->flow_lock);
@@ -4031,7 +4027,6 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 		struct flow_match_meta match;
 
 		flow_rule_match_meta(rule, &match);
-		iifindex = match.key->ingress_ifindex;
 		/* The index is the flowtable's, in the flowtable's namespace,
 		 * and the uplink device is one of the initial namespace. A
 		 * flow that did not arrive on a switch port, Wi-Fi included,
@@ -4304,26 +4299,31 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 	if (i >= 0 && ppe_port_host_qdisc(priv, i))
 		return ppe_flow_reject(priv, PPE_REJECT_HOST_QDISC);
 
-	/* A connection the NSS firmware carries has one owner per direction.
-	 * The direction from a device of the firmware is the firmware's: it
-	 * forwards those frames without the host, so a virtual port's entry for
-	 * them would be a second owner. A flow from a virtual port is never
-	 * steered: like any flow of one that leaves by the CPU, its frames
-	 * would only come back to the host, which hands them to the firmware's
-	 * device itself.
+	/* A connection the NSS firmware takes has one owner per direction.
+	 * The firmware forwards a frame by the rule its driver installed for
+	 * the connection and hands any other back to the host, so it is asked
+	 * about the connection, not about a device: its driver refuses one
+	 * with a VLAN and no PPPoE session, an IPv6 one with address
+	 * translation and one whose ingress it has no interface for, such as a
+	 * port of a tag_8021q switch.
+	 *
+	 * From a switch port to a device of the firmware, the switch bridges
+	 * the frames of such a connection to the CPU port for the firmware. A
+	 * flow from a virtual port is never steered: like any flow of one that
+	 * leaves by the CPU, its frames would only come back to the host. Nor
+	 * is it offloaded when the firmware takes the connection, which then
+	 * forwards that direction without the host: a virtual port's entry
+	 * would be a second owner.
 	 */
 	if (vp) {
-		if (ppe_flow_fw_carries(priv, iifindex))
+		if (ppe_flow_fw_takes(priv, f))
 			return ppe_flow_reject(priv, PPE_REJECT_FW_FLOW);
 		steer = false;
 	} else {
-		/* The NSS firmware's driver has no interface for a tag_8021q
-		 * switch port, so it holds no rule for a flow that enters by
-		 * one, and a frame steered to it would come back to the host
-		 * as an exception. Such a flow is sent out by the CPU instead.
-		 */
-		steer = !data.isw && net_eq(dev_net(data.odev), &init_net) &&
-			ppe_flow_fw_carries(priv, data.odev->ifindex);
+		steer = net_eq(dev_net(data.odev), &init_net) &&
+			ppe_flow_port_by_ifindex(priv, &init_net,
+						 data.odev->ifindex) < 0 &&
+			ppe_flow_fw_takes(priv, f);
 	}
 
 	switch (data.addr_type) {

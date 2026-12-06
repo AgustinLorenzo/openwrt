@@ -1708,8 +1708,8 @@ struct qca_ppe_priv {
 	/* How many of them an 802.1ad tagging switch has behind each port */
 	u8 sw_core[QCA_PPE_MAX_PORTS];
 	u32 flow_reject[PPE_REJECT_MAX];
-	/* Which devices the NSS firmware forwards to, while it runs. */
-	bool (__rcu *fw_carries)(int ifindex);
+	/* Which connections the NSS firmware forwards, while it runs. */
+	bool (__rcu *fw_takes)(struct flow_cls_offload *f);
 	u32 flow_offloaded;
 	u32 flow_reinstalled;
 	u32 flow_destroy_miss;
