@@ -1460,6 +1460,15 @@ static int nss_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "no qcom,id\n");
 
+	/* The Wi-Fi instances, the flow table, multicast and the redirect
+	 * pairs are bound to one core in module-wide state, the EDMA claim
+	 * and reset are per block, and core 0's image carries every node
+	 * type they use. A second core would take them all from core 0.
+	 */
+	if (core->id)
+		return dev_err_probe(dev, -ENODEV, "core %u is not driven\n",
+				     core->id);
+
 	ret = of_property_read_u32(dev->of_node, "qcom,load-addr", &load_addr);
 	if (ret)
 		return dev_err_probe(dev, ret, "no qcom,load-addr\n");
