@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Date: Sun, 15 Nov 2026 04:21:10 +0100
+Subject: [PATCH 4/5] hotplug: reload only if a reload would change the ruleset
+
+The script reloads the firewall on every ifup and on every ifupdate
+with IFUPDATE_ADDRESSES or IFUPDATE_DATA of an interface in a zone.
+netifd sets IFUPDATE_DATA when any value of the interface data changes
+(interface_add_data()), and the DHCP script stores the lease time
+there, so a renewal with another lease time reloads the firewall. An
+ifup that brings an interface back with the device and the addresses it
+had does so as well, although ifdown left the ruleset alone. Each
+reload deletes the flowtable and with it every offloaded flow.
+
+Ask "fw4 refresh" first and reload unless it exits with 0, which it
+does only if the fw4 table is as loaded and a reload would load the
+same ruleset again. A bridge port or a wireless interface of a zone that
+appeared or went away since then is added to or deleted from the
+flowtable by the refresh; a device that a zone gains or loses itself
+changes the rendered ruleset and leads to a reload. A zone or a
+rule that a protocol handler supplies in the interface data, a
+committed change of the configuration and a changed set file all lead
+to the reload as before.
+
+With an include in the ruleset the refresh never exits with 0, so the
+script reloads on every event as before. This is the case for
+everything but comments in /etc/nftables.d, for a package that installs
+a file below /usr/share/nftables.d and for an include section. The
+same holds once something else has changed the fw4 table.
+
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+ root/etc/hotplug.d/iface/20-firewall |  2 +
+ tests/08_scripts/02_hotplug          | 70 ++++++++++++++++++++++++++++
+ tests/lib/fw4-shell                  | 11 +++++
+ 3 files changed, 83 insertions(+)
+ create mode 100644 tests/08_scripts/02_hotplug
+
+diff --git a/root/etc/hotplug.d/iface/20-firewall b/root/etc/hotplug.d/iface/20-firewall
+index d0f030b..88348a4 100644
+--- a/root/etc/hotplug.d/iface/20-firewall
++++ b/root/etc/hotplug.d/iface/20-firewall
+@@ -13,5 +13,7 @@ has_zone() {
+ 
+ has_zone || exit 0
+ 
++fw4 -q refresh && exit 0
++
+ logger -t firewall "Reloading firewall due to $ACTION of $INTERFACE ($DEVICE)"
+ fw4 -q reload
+diff --git a/tests/08_scripts/02_hotplug b/tests/08_scripts/02_hotplug
+new file mode 100644
+index 0000000..39d03fb
+--- /dev/null
++++ b/tests/08_scripts/02_hotplug
+@@ -0,0 +1,70 @@
++Testing that the interface hotplug script reloads the firewall only if
++"fw4 refresh" does not vouch for the loaded ruleset, and that it reloads
++whenever the refresh cannot tell.
++
++-- Testcase --
++{%
++	print(mocklib.run(`tests/lib/fw4-shell ${MOCK_SEARCH_PATH[0]}/scenario.sh`));
++%}
++-- End --
++
++-- File scenario.sh --
++event() {
++	echo "$1:"
++	shift
++	hotplug "$@"
++	calls | grep -v "ACTION=network"
++}
++
++table "table inet fw4 { loaded }"
++fw4 -q start
++calls >/dev/null
++
++event "lease renewed" ACTION=ifupdate INTERFACE=wan DEVICE=eth1 IFUPDATE_DATA=1
++
++answer refresh 1
++event "another ruleset to load" ACTION=ifupdate INTERFACE=wan DEVICE=eth1 IFUPDATE_ADDRESSES=1
++answer refresh 0
++
++event "interface back up" ACTION=ifup INTERFACE=wan DEVICE=eth1
++
++table
++event "table gone" ACTION=ifup INTERFACE=wan DEVICE=eth1
++
++table "table inet fw4 { loaded }"
++nft_fails
++fw4 -q reload
++calls >/dev/null
++event "after nft refused a ruleset" ACTION=ifupdate INTERFACE=wan DEVICE=eth1 IFUPDATE_DATA=1
++
++event "routes only" ACTION=ifupdate INTERFACE=wan DEVICE=eth1 IFUPDATE_ROUTES=1
++event "interface down" ACTION=ifdown INTERFACE=wan DEVICE=eth1
++-- End --
++
++-- Expect stdout --
++lease renewed:
++utpl ACTION=refresh
++nft loads <>
++another ruleset to load:
++utpl ACTION=refresh
++nft loads <>
++logger -t firewall Reloading firewall due to ifupdate of wan (eth1)
++utpl ACTION=start
++nft loads <>
++utpl ACTION=includes
++interface back up:
++utpl ACTION=refresh
++nft loads <>
++table gone:
++logger -t firewall Reloading firewall due to ifup of wan (eth1)
++utpl ACTION=start
++nft loads <>
++utpl ACTION=includes
++after nft refused a ruleset:
++logger -t firewall Reloading firewall due to ifupdate of wan (eth1)
++utpl ACTION=start
++nft loads <>
++utpl ACTION=includes
++routes only:
++interface down:
++-- End --
+diff --git a/tests/lib/fw4-shell b/tests/lib/fw4-shell
+index 6b0ef03..fa840ad 100755
+--- a/tests/lib/fw4-shell
++++ b/tests/lib/fw4-shell
+@@ -11,6 +11,8 @@
+ #   answer <action> <code> [output]
+ #                  exit code and output of utpl for the given ACTION
+ #   nft_fails      let nft refuse the next ruleset or transaction
++#   hotplug <var=value>...
++#                  run the interface hotplug script
+ #   calls          print the log and clear it
+ 
+ export T=$(mktemp -d)
+@@ -23,6 +25,10 @@ stub() {
+ }
+ 
+ stub flock 'exit 0'
++stub ubus 'exit 0'
++stub jsonfilter 'exit 0'
++stub firewall-init 'exit 0'
++stub logger 'echo "logger $*" >>"$T/calls"'
+ stub utpl '
+ echo "utpl ACTION=$ACTION" >>"$T/calls"
+ if [ "$ACTION" = start ]; then
+@@ -53,6 +59,7 @@ esac'
+ 
+ sed -e "1s|.*|#!/usr/bin/env bash|" -e "s|/var/run|$T/run|g" root/sbin/fw4 >"$T/bin/fw4"
+ chmod +x "$T/bin/fw4"
++sed -e "s|/etc/init.d/firewall|firewall-init|g" root/etc/hotplug.d/iface/20-firewall >"$T/20-firewall"
+ 
+ PATH="$T/bin:$PATH"
+ : >"$T/sets"
+@@ -81,6 +88,10 @@ nft_fails() {
+ 	touch "$T/nft_fails"
+ }
+ 
++hotplug() {
++	( export "$@"; . "$T/20-firewall" )
++}
++
+ calls() {
+ 	cat "$T/calls" 2>/dev/null
+ 	: >"$T/calls"
+-- 
+2.53.0
+

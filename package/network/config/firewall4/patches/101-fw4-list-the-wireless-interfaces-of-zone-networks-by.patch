@@ -1,0 +1,381 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Date: Sun, 15 Nov 2026 02:37:17 +0100
+Subject: [PATCH 2/5] fw4: list the wireless interfaces of zone networks by
+ name
+
+fw4 lists the bridge ports that sysfs shows when it writes the ruleset.
+A wireless interface that appears later gets no flowtable hook, and its
+flows stay on the classic path until the next reload: a BSS that hostapd
+creates when the DFS channel check of its radio ends, or an AP that is
+created again after the reload. Both offloading modes list the bridge
+ports, so both are affected.
+
+The kernel binds the hook of a listed name when a device of that name
+registers. netifd reports the name of each wireless interface and
+wifi-vlan in network.wireless status, so list the ones whose network
+belongs to a zone, present or not, and an AP with its WDS port prefix.
+A zone that names the device of a network instead of the network covers
+its wireless interfaces as well. Listing an absent name needs Linux
+6.16, so this follows the kernel check of the name prefixes. With
+hardware offloading, a device that cannot bind the hardware block gets
+a software hook (pending patch 701), as a present one does.
+
+netifd reports a name once it has set up the radio, so an interface it
+sets up after the last reload is listed from the next reload on. A VLAN
+interface that hostapd creates per station is not in the status and is
+not listed.
+
+Fixes: https://github.com/openwrt/openwrt/issues/25646
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+ root/usr/share/ucode/fw4.uc                   |  63 +++++++++
+ .../08_flow_offloading_zone_devices           |   1 +
+ .../14_flow_offloading_wireless_names         | 122 ++++++++++++++++++
+ .../15_flow_offloading_wireless_device_zone   |  90 +++++++++++++
+ tests/mocks/ubus/network.wireless~status.json |   1 +
+ 5 files changed, 277 insertions(+)
+ create mode 100644 tests/01_configuration/14_flow_offloading_wireless_names
+ create mode 100644 tests/01_configuration/15_flow_offloading_wireless_device_zone
+ create mode 100644 tests/mocks/ubus/network.wireless~status.json
+
+diff --git a/root/usr/share/ucode/fw4.uc b/root/usr/share/ucode/fw4.uc
+index ff9e286..e5ec66e 100644
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -504,6 +504,37 @@ function resolve_lower_devices(devstatus, devname, use_prefix) {
+ 	return devs;
+ }
+ 
++/* netifd sets up a wireless interface after the ruleset was written when its
++   radio comes up late, and hostapd creates a BSS only once the DFS channel
++   check of its radio is done. The kernel binds the hook of a listed name
++   when the device registers, so list each wireless interface and wifi-vlan
++   of a zone network by the name netifd gave it, present or not. */
++function resolve_wireless_ports(wireless, networks) {
++	let ports = [];
++
++	for (let radio, rstatus in wireless) {
++		for (let iface in (type(rstatus?.interfaces) == "array") ? rstatus.interfaces : []) {
++			let vlans = (type(iface?.vlans) == "array") ? iface.vlans : [];
++
++			for (let ifc in [ iface, ...vlans ]) {
++				let name = ifc?.ifname;
++
++				if (type(name) != "string" || length(name) >= IFNAMSIZ ||
++				    !length(filter(to_array(ifc.config?.network), n => n in networks)))
++					continue;
++
++				push(ports, name);
++
++				if (ifc === iface && ifc.config?.mode == "ap" &&
++				    length(name) + length(".sta0") < IFNAMSIZ)
++					push(ports, `${name}.sta*`);
++			}
++		}
++	}
++
++	return ports;
++}
++
+ /* The kernel compares the hook names of a flowtable over the length of the
+    shorter one, so it refuses the whole list when a name or a prefix starts
+    with another listed prefix. Keep the prefix that covers it. */
+@@ -574,12 +605,17 @@ return {
+ 			return [];
+ 
+ 		let devstatus = null;
++		let wireless = null;
+ 		let devices = [];
+ 		let use_prefix = (this.kernel >= 0x06110000);
+ 		let bus = ubus.connect();
+ 
+ 		if (bus) {
+ 			devstatus = bus.call("network.device", "status") || {};
++
++			if (use_prefix)
++				wireless = bus.call("network.wireless", "status");
++
+ 			bus.disconnect();
+ 		}
+ 
+@@ -602,6 +638,33 @@ return {
+ 						? resolve_lower_devices(devstatus, device.device, use_prefix)
+ 						: use_prefix ? [ device.device ] : []));
+ 
++		// the wireless interfaces of the zone networks by name, which a
++		// hook binds when they appear; listing an absent name needs Linux 6.16
++		if (wireless) {
++			let networks = {};
++
++			for (let zone in this.zones()) {
++				for (let e in zone.network)
++					if (!e.invert)
++						networks[e.device] = true;
++
++				// a zone can name the device of a network instead
++				for (let d in to_array(zone.device)) {
++					if (d.invert || d.device == '+')
++						continue;
++
++					let stem = d.wildcard ? substr(d.device, 0, -1) : null;
++
++					for (let name, net in this.state.networks)
++						for (let dev in [ net.physdev, net.device ])
++							if (dev != null && (stem != null ? index(dev, stem) === 0 : dev == d.device))
++								networks[name] = true;
++				}
++			}
++
++			push(devices, ...resolve_wireless_ports(wireless, networks));
++		}
++
+ 		devices = drop_covered_devices(sort(uniq(devices)));
+ 
+ 		// the same devices serve a hardware flowtable: the software path
+diff --git a/tests/01_configuration/08_flow_offloading_zone_devices b/tests/01_configuration/08_flow_offloading_zone_devices
+index 0240054..484ff1e 100644
+--- a/tests/01_configuration/08_flow_offloading_zone_devices
++++ b/tests/01_configuration/08_flow_offloading_zone_devices
+@@ -281,6 +281,7 @@ table inet fw4 {
+ [call] fs.lsdir path </usr/share/nftables.d/chain-pre>
+ [call] fs.lsdir path </usr/share/nftables.d/chain-post>
+ [call] ctx.call object <network.device> method <status> args <null>
++[call] ctx.call object <network.wireless> method <status> args <null>
+ [call] fs.opendir path </sys/class/net/br-lan>
+ [call] fs.opendir path </sys/class/net/eth0>
+ [call] fs.readfile path </sys/class/net/eth0/uevent> limit <null>
+diff --git a/tests/01_configuration/14_flow_offloading_wireless_names b/tests/01_configuration/14_flow_offloading_wireless_names
+new file mode 100644
+index 0000000..4fe5c49
+--- /dev/null
++++ b/tests/01_configuration/14_flow_offloading_wireless_names
+@@ -0,0 +1,122 @@
++Testing that the wireless interfaces and wifi-vlans of the zone networks are
++listed in the flowtable by the name netifd reports, whether the device exists
++or not, so that the kernel binds the hook of a BSS that hostapd creates after
++the ruleset was written. An interface of a network outside the zones, one
++without a name yet, a name of IFNAMSIZ characters or more and status entries
++that are not objects are skipped. An AP also gets its WDS port prefix.
++
++-- Testcase --
++{%
++	fw4.load(false);
++	print(fw4.resolve_offload_devices(), "\n");
++%}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": 1
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": [ "wan", "wwan" ],
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File fs/opendir~_sys_class_net_br-lan.json --
++[
++	"lower_eth0",
++	"lower_phy0-ap0"
++]
++-- End --
++
++-- File fs/opendir~_sys_class_net_phy0-ap0.json --
++[]
++-- End --
++
++-- File fs/open~_sys_class_net_phy0-ap0_uevent.txt --
++DEVTYPE=wlan
++INTERFACE=phy0-ap0
++IFINDEX=9
++-- End --
++
++-- File ubus/network.wireless~status.json --
++{
++	"radio0": {
++		"up": true,
++		"interfaces": [
++			{
++				"section": "default_radio0",
++				"config": { "mode": "ap", "network": [ "lan" ] },
++				"ifname": "phy0-ap0",
++				"vlans": [
++					{
++						"section": "vlan10",
++						"config": { "network": [ "lan" ] },
++						"ifname": "wlan-v10"
++					},
++					{
++						"section": "vlan20",
++						"config": { "network": [ "iot" ] },
++						"ifname": "wlan-v20"
++					}
++				]
++			},
++			{
++				"section": "guest_radio0",
++				"config": { "mode": "ap", "network": [ "lan" ] },
++				"ifname": "phy0-ap1",
++				"vlans": []
++			},
++			{
++				"section": "iot_radio0",
++				"config": { "mode": "ap", "network": [ "iot" ] },
++				"ifname": "phy0-ap2"
++			},
++			{
++				"section": "uplink_radio0",
++				"config": { "mode": "sta", "network": "wwan" },
++				"ifname": "phy0-sta0"
++			},
++			{
++				"section": "long_radio0",
++				"config": { "mode": "ap", "network": [ "lan" ] },
++				"ifname": "wlan-very-long-1"
++			},
++			{
++				"section": "pending_radio0",
++				"config": { "mode": "ap", "network": [ "lan" ] }
++			},
++			"not an object"
++		]
++	},
++	"radio1": {
++		"up": false,
++		"interfaces": "not an array"
++	},
++	"radio2": null
++}
++-- End --
++
++-- Expect stdout --
++[ "eth0", "eth1", "phy0-ap0", "phy0-ap0.sta*", "phy0-ap1", "phy0-ap1.sta*", "phy0-sta0", "pppoe-wan", "wlan-v10" ]
++-- End --
+diff --git a/tests/01_configuration/15_flow_offloading_wireless_device_zone b/tests/01_configuration/15_flow_offloading_wireless_device_zone
+new file mode 100644
+index 0000000..422210b
+--- /dev/null
++++ b/tests/01_configuration/15_flow_offloading_wireless_device_zone
+@@ -0,0 +1,90 @@
++Testing that the wireless interfaces of a network are listed by name when a
++zone names the device of the network instead of the network, by name or by
++a wildcard, and not when no zone covers the network.
++
++-- Testcase --
++{%
++	fw4.load(false);
++	print(fw4.resolve_offload_devices(), "\n");
++%}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": 1
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"device": "br-lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "guest",
++			"device": "br-gu+",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{ "interface": "lan", "up": true, "device": "br-lan" },
++		{ "interface": "guest", "up": true, "device": "br-guest" },
++		{ "interface": "iot", "up": true, "device": "br-iot" }
++	]
++}
++-- End --
++
++-- File fs/opendir~_sys_class_net_br-lan.json --
++[
++	"lower_eth0"
++]
++-- End --
++
++-- File fs/opendir~_sys_class_net_eth0.json --
++[]
++-- End --
++
++-- File fs/open~_sys_class_net_br-lan_uevent.txt --
++DEVTYPE=bridge
++INTERFACE=br-lan
++-- End --
++
++-- File ubus/network.wireless~status.json --
++{
++	"radio0": {
++		"interfaces": [
++			{
++				"config": { "mode": "ap", "network": [ "lan" ] },
++				"ifname": "phy0-ap0"
++			},
++			{
++				"config": { "mode": "ap", "network": [ "guest" ] },
++				"ifname": "phy0-ap1"
++			},
++			{
++				"config": { "mode": "ap", "network": [ "iot" ] },
++				"ifname": "phy0-ap2"
++			}
++		]
++	}
++}
++-- End --
++
++-- Expect stdout --
++[ "br-gu*", "eth0", "phy0-ap0", "phy0-ap0.sta*", "phy0-ap1", "phy0-ap1.sta*" ]
++-- End --
+diff --git a/tests/mocks/ubus/network.wireless~status.json b/tests/mocks/ubus/network.wireless~status.json
+new file mode 100644
+index 0000000..0967ef4
+--- /dev/null
++++ b/tests/mocks/ubus/network.wireless~status.json
+@@ -0,0 +1 @@
++{}
+-- 
+2.53.0
+

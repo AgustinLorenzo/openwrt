@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Date: Sun, 15 Nov 2026 02:35:09 +0100
+Subject: [PATCH 1/5] fw4: drop flowtable devices that a listed prefix covers
+
+The kernel compares the hook names of a flowtable over the length of the
+shorter name, so a name or a prefix that starts with another listed
+prefix makes it refuse the whole list with EEXIST. A zone with the
+wildcard device phy+ next to a bridge with the port phy0-ap0 renders
+"phy*", "phy0-ap0" and "phy0-ap0.sta*", and the ruleset does not load.
+
+Leave out every entry that a listed prefix covers; the prefix hooks
+those devices already.
+
+Fixes: 55e0d749d041 ("fw4: list the devices a zone names in the software flowtable")
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+ root/usr/share/ucode/fw4.uc                   | 13 +++-
+ .../13_flow_offloading_covered_prefix         | 67 +++++++++++++++++++
+ 2 files changed, 79 insertions(+), 1 deletion(-)
+ create mode 100644 tests/01_configuration/13_flow_offloading_covered_prefix
+
+diff --git a/root/usr/share/ucode/fw4.uc b/root/usr/share/ucode/fw4.uc
+index c1ab2f5..ff9e286 100644
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -504,6 +504,17 @@ function resolve_lower_devices(devstatus, devname, use_prefix) {
+ 	return devs;
+ }
+ 
++/* The kernel compares the hook names of a flowtable over the length of the
++   shorter one, so it refuses the whole list when a name or a prefix starts
++   with another listed prefix. Keep the prefix that covers it. */
++function drop_covered_devices(devices) {
++	let prefixes = map(filter(devices, d => substr(d, -1) == "*"),
++		d => substr(d, 0, -1));
++
++	return filter(devices, d =>
++		!length(filter(prefixes, p => d != `${p}*` && index(d, p) === 0)));
++}
++
+ function nft_json_command(...args) {
+ 	let cmd = [ "/usr/sbin/nft", "--terse", "--json", ...args ];
+ 	let nft = fs.popen(join(" ", cmd), "r");
+@@ -591,7 +602,7 @@ return {
+ 						? resolve_lower_devices(devstatus, device.device, use_prefix)
+ 						: use_prefix ? [ device.device ] : []));
+ 
+-		devices = sort(uniq(devices));
++		devices = drop_covered_devices(sort(uniq(devices)));
+ 
+ 		// the same devices serve a hardware flowtable: the software path
+ 		// takes the flows the hardware does not
+diff --git a/tests/01_configuration/13_flow_offloading_covered_prefix b/tests/01_configuration/13_flow_offloading_covered_prefix
+new file mode 100644
+index 0000000..0fa6db6
+--- /dev/null
++++ b/tests/01_configuration/13_flow_offloading_covered_prefix
+@@ -0,0 +1,67 @@
++Testing that a device or a prefix that a listed prefix covers is left out
++of the flowtable: the kernel compares the hook names over the length of the
++shorter one and refuses the whole list otherwise. Here the wildcard of the
++guest zone covers the wireless port of br-lan and its WDS port prefix.
++
++-- Testcase --
++{%
++	fw4.load(false);
++	print(fw4.resolve_offload_devices(), "\n");
++%}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": 1
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"auto_helper": 0
++		},
++		{
++			"name": "guest",
++			"device": "phy+",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File fs/opendir~_sys_class_net_br-lan.json --
++[
++	"lower_eth0",
++	"lower_phy0-ap0"
++]
++-- End --
++
++-- File fs/opendir~_sys_class_net_phy0-ap0.json --
++[]
++-- End --
++
++-- File fs/open~_sys_class_net_phy0-ap0_uevent.txt --
++DEVTYPE=wlan
++INTERFACE=phy0-ap0
++IFINDEX=9
++-- End --
++
++-- Expect stdout --
++[ "eth0", "eth1", "phy*", "pppoe-wan" ]
++-- End --
+-- 
+2.53.0
+
