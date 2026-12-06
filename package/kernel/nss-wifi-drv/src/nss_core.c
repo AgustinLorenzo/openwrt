@@ -1086,11 +1086,6 @@ static void nss_core_restart(struct work_struct *work)
 	nss_phys_arm_ports(core);
 }
 
-static void nss_phys_work(struct work_struct *work)
-{
-	nss_phys_arm_ports(container_of(work, struct nss_core, arm));
-}
-
 static int nss_boot_set(void *data, u64 val)
 {
 	struct nss_core *core = data;
@@ -1448,7 +1443,6 @@ static int nss_probe(struct platform_device *pdev)
 	init_completion(&core->resumed);
 	complete_all(&core->resumed);
 	INIT_WORK(&core->restart, nss_core_restart);
-	INIT_WORK(&core->arm, nss_phys_work);
 	INIT_WORK(&core->edma_reset, nss_edma_reset_work);
 
 	ret = devm_mutex_init(dev, &core->lock);
@@ -1582,7 +1576,6 @@ static void nss_remove(struct platform_device *pdev)
 	nss_wifili_halted(core);
 	cancel_work_sync(&core->restart);
 	complete_all(&core->resumed);
-	flush_work(&core->arm);
 	flush_work(&core->edma_reset);
 	/* After the halt, which forgets the bound core's node pairs. */
 	nss_redir_bind(NULL);
