@@ -117,6 +117,9 @@ struct nss_flow_entry {
 	u64 lastused;
 	u64 cnt[4];	/* flow rx, flow tx, return rx, return tx */
 	struct nf_conn *ct;	/* held for the counters */
+	struct list_head dying;	/* on nss_flow_dying once withdrawn */
+	unsigned long dying_until;
+	bool withdrawing;	/* its destroy is waiting for the ack */
 	union {
 		struct nss_ipv4_5tuple t4;
 		struct nss_ipv6_5tuple t6;
@@ -131,6 +134,19 @@ static const struct rhashtable_params nss_flow_ht_params = {
 };
 
 static DEFINE_MUTEX(nss_flow_lock);
+
+/* Entries whose rule was destroyed and whose last record has not come yet.
+ * The firmware answers a destroy with a sync of reason DESTROY carrying what
+ * the connection moved since its previous record; the entry waits here for
+ * it, out of the table, so that nothing else matches it. The receive poll
+ * takes entries off, the flow lock's holders put them on and reap them.
+ */
+static LIST_HEAD(nss_flow_dying);
+static DEFINE_SPINLOCK(nss_flow_dying_lock);
+static u32 nss_flow_destroy_early;	/* credited before the ack */
+static u32 nss_flow_destroy_late;	/* credited after the ack */
+static u32 nss_flow_destroy_lost;	/* never came */
+#define NSS_FLOW_DYING_TIME	(2 * HZ)
 static LIST_HEAD(nss_flow_blocks);
 static struct rhashtable nss_flow_table;
 static bool nss_flow_ready;
@@ -983,13 +999,50 @@ static void nss_flow_free_rcu(struct rcu_head *head)
 	kfree(e);
 }
 
+/* Free the dying entries whose record did not come in time, or all of them
+ * with @all, when the core that would send them is gone.
+ */
+static void nss_flow_dying_reap(bool all)
+{
+	struct nss_flow_entry *e, *tmp;
+	LIST_HEAD(gone);
+
+	spin_lock_bh(&nss_flow_dying_lock);
+	list_for_each_entry_safe(e, tmp, &nss_flow_dying, dying)
+		if (all || time_after(jiffies, e->dying_until))
+			list_move(&e->dying, &gone);
+	spin_unlock_bh(&nss_flow_dying_lock);
+
+	list_for_each_entry_safe(e, tmp, &gone, dying) {
+		nss_flow_destroy_lost++;
+		call_rcu(&e->rcu, nss_flow_free_rcu);
+	}
+}
+
+/* Take @e out of the table and destroy its rule. A rule the firmware still
+ * held is answered with its last record, which the receive poll credits from
+ * the dying list, where the entry waits from before the destroy is sent, so
+ * that a record that comes before the ack finds it too.
+ */
 static void nss_flow_forget(struct nss_core *core, struct nss_flow_entry *e)
 {
+	bool wait = e->installed && e->ct;
+
 	rhashtable_remove_fast(&nss_flow_table, &e->node, nss_flow_ht_params);
+	nss_flow_dying_reap(false);
+	if (wait) {
+		e->dying_until = jiffies + NSS_FLOW_DYING_TIME;
+		WRITE_ONCE(e->withdrawing, true);
+		spin_lock_bh(&nss_flow_dying_lock);
+		list_add_tail(&e->dying, &nss_flow_dying);
+		spin_unlock_bh(&nss_flow_dying_lock);
+	}
 	nss_flow_withdraw(core, e);
+	WRITE_ONCE(e->withdrawing, false);
 	if (e->pppoe)
 		nss_flow_pppoe_put(core, e->pppoe);
-	call_rcu(&e->rcu, nss_flow_free_rcu);
+	if (!wait)
+		call_rcu(&e->rcu, nss_flow_free_rcu);
 }
 
 static int nss_flow_replace(struct nss_core *core, struct flow_cls_offload *f)
@@ -1329,7 +1382,7 @@ void nss_flow_notify(const struct nss_cmn_msg *ncm, u32 len)
 	struct nss_flow_entry *e;
 	struct rhash_head *pos;
 	u32 fp, fb, rp, rb;	/* received from the flow and the return end */
-	u32 i;
+	u32 i, reason;
 
 	m4 = container_of_const(ncm, struct nss_ipv4_msg, cm);
 	m6 = container_of_const(ncm, struct nss_ipv6_msg, cm);
@@ -1338,9 +1391,12 @@ void nss_flow_notify(const struct nss_cmn_msg *ncm, u32 len)
 
 	if (iface == NSS_INTERFACE_IPV4) {
 		if (ncm->type != NSS_IPV4_RX_CONN_STATS_SYNC_MSG ||
-		    len < offsetofend(struct nss_ipv4_msg, msg.conn_stats) ||
-		    (m4->msg.conn_stats.reason != NSS_IPV4_RULE_SYNC_REASON_FLUSH &&
-		     m4->msg.conn_stats.reason != NSS_IPV4_RULE_SYNC_REASON_EVICT))
+		    len < offsetofend(struct nss_ipv4_msg, msg.conn_stats))
+			return;
+		reason = m4->msg.conn_stats.reason;
+		if (reason != NSS_IPV4_RULE_SYNC_REASON_FLUSH &&
+		    reason != NSS_IPV4_RULE_SYNC_REASON_EVICT &&
+		    reason != NSS_IPV4_RULE_SYNC_REASON_DESTROY)
 			return;
 		fp = m4->msg.conn_stats.flow_rx_packet_count;
 		fb = m4->msg.conn_stats.flow_rx_byte_count;
@@ -1348,9 +1404,13 @@ void nss_flow_notify(const struct nss_cmn_msg *ncm, u32 len)
 		rb = m4->msg.conn_stats.return_rx_byte_count;
 	} else if (iface == NSS_INTERFACE_IPV6) {
 		if (ncm->type != NSS_IPV6_RX_CONN_STATS_SYNC_MSG ||
-		    len < offsetofend(struct nss_ipv6_msg, msg.conn_stats) ||
-		    (m6->msg.conn_stats.reason != NSS_IPV6_RULE_SYNC_REASON_FLUSH &&
-		     m6->msg.conn_stats.reason != NSS_IPV6_RULE_SYNC_REASON_EVICT))
+		    len < offsetofend(struct nss_ipv6_msg, msg.conn_stats))
+			return;
+		/* The same values as IPv4's. */
+		reason = m6->msg.conn_stats.reason;
+		if (reason != NSS_IPV6_RULE_SYNC_REASON_FLUSH &&
+		    reason != NSS_IPV6_RULE_SYNC_REASON_EVICT &&
+		    reason != NSS_IPV6_RULE_SYNC_REASON_DESTROY)
 			return;
 		fp = m6->msg.conn_stats.flow_rx_packet_count;
 		fb = m6->msg.conn_stats.flow_rx_byte_count;
@@ -1358,6 +1418,35 @@ void nss_flow_notify(const struct nss_cmn_msg *ncm, u32 len)
 		rb = m6->msg.conn_stats.return_rx_byte_count;
 	} else {
 		return;
+	}
+
+	/* The last record of a rule the host destroyed: its entry is dying,
+	 * or, when the destroy replaced the rule of a live connection, back
+	 * in the table under the same tuple and installed again.
+	 */
+	if (reason == NSS_IPV4_RULE_SYNC_REASON_DESTROY) {
+		struct nss_flow_entry *found = NULL;
+
+		spin_lock(&nss_flow_dying_lock);
+		list_for_each_entry(e, &nss_flow_dying, dying)
+			if (iface == NSS_INTERFACE_IPV4 ?
+			    nss_flow_is_v4(e, &m4->msg.conn_stats) :
+			    nss_flow_is_v6(e, &m6->msg.conn_stats)) {
+				list_del(&e->dying);
+				found = e;
+				break;
+			}
+		spin_unlock(&nss_flow_dying_lock);
+
+		if (found) {
+			if (READ_ONCE(found->withdrawing))
+				nss_flow_destroy_early++;
+			else
+				nss_flow_destroy_late++;
+			nss_flow_credit(found, fp, fb, rp, rb);
+			call_rcu(&found->rcu, nss_flow_free_rcu);
+			return;
+		}
 	}
 
 	rcu_read_lock();
@@ -1370,9 +1459,12 @@ void nss_flow_notify(const struct nss_cmn_msg *ncm, u32 len)
 				    !nss_flow_is_v6(e, &m6->msg.conn_stats))
 					continue;
 				/* Once: a sweep may see it go at the same
-				 * time.
+				 * time. A destroyed rule's record is for a
+				 * connection whose new rule is in place.
 				 */
-				if (xchg(&e->installed, false))
+				if (reason == NSS_IPV4_RULE_SYNC_REASON_DESTROY)
+					nss_flow_credit(e, fp, fb, rp, rb);
+				else if (xchg(&e->installed, false))
 					nss_flow_credit(e, fp, fb, rp, rb);
 			}
 	rcu_read_unlock();
@@ -1464,6 +1556,7 @@ static unsigned long nss_flow_swept;
 
 static void nss_flow_sweep(struct nss_core *core)
 {
+	nss_flow_dying_reap(false);
 	if (time_after(jiffies, nss_flow_swept + HZ)) {
 		nss_flow_swept = jiffies;
 		nss_flow_sweep_v4(core);
@@ -1737,6 +1830,9 @@ void nss_flow_print(struct seq_file *s)
 
 	seq_printf(s, "bound %u pushed %u last-ifindex %d\n",
 		   nss_flow_bound, nss_flow_pushed, nss_flow_last_ifindex);
+	seq_printf(s, "destroy records early %u late %u lost %u\n",
+		   nss_flow_destroy_early, nss_flow_destroy_late,
+		   nss_flow_destroy_lost);
 	seq_puts(s, "rejected");
 	for (i = 0; i < NSS_FLOW_REJECT_MAX; i++)
 		seq_printf(s, " %s %u", nss_flow_reject_name[i],
@@ -1809,6 +1905,8 @@ void nss_flow_flush(void)
 	}
 	rhashtable_walk_stop(&iter);
 	rhashtable_walk_exit(&iter);
+	/* A halted core sends no record for the rules it held. */
+	nss_flow_dying_reap(true);
 
 	memset(nss_flow_pppoe_tbl, 0, sizeof(nss_flow_pppoe_tbl));
 }
@@ -1848,6 +1946,7 @@ void nss_flow_exit(void)
 
 	flow_indr_dev_unregister(nss_flow_indr_cb, &nss_flow_blocks, NULL);
 	rhashtable_free_and_destroy(&nss_flow_table, nss_flow_free, NULL);
+	nss_flow_dying_reap(true);
 	/* The entries already forgotten are freed from callbacks in here. */
 	rcu_barrier();
 	nss_flow_ready = false;
