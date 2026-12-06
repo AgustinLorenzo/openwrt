@@ -98,6 +98,7 @@ struct ppe_flow_entry {
 	u8 quiet;
 	bool sparse;
 	u8 src_if;
+	bool steer;
 	u32 host_index;
 	int nexthop;
 	int my_mac;
@@ -1383,6 +1384,29 @@ void ppe_flow_drop_vp(struct qca_ppe_priv *priv, int vp,
 
 		ppe_flow_drop(priv, entry);
 	}
+}
+
+/**
+ * ppe_flow_drop_fw - drop the flows whose owner the NSS firmware decides
+ * @priv: the switch
+ *
+ * Whether the firmware forwards a connection is asked when its flow is
+ * offloaded: a flow to a device of the firmware is steered or leaves by the
+ * CPU, and one from a virtual port is refused or kept, by that answer. When
+ * the firmware starts or stops, the flows with a device outside the switch at
+ * either end are dropped, and the flowtable offers again whatever is still
+ * live, to the owner of the moment.
+ */
+void ppe_flow_drop_fw(struct qca_ppe_priv *priv)
+{
+	struct ppe_flow_entry *entry, *tmp;
+
+	guard(mutex)(&priv->flow_lock);
+	guard(mutex)(&priv->vlan_lock);
+
+	list_for_each_entry_safe(entry, tmp, &priv->flow_list, list)
+		if (entry->steer || entry->vpf.key.vp || entry->xdev)
+			ppe_flow_drop(priv, entry);
 }
 
 /* The routing domain a set of flows was built for is going away. Their entries
@@ -3098,7 +3122,8 @@ static void ppe_flow_account(struct qca_ppe_priv *priv,
 {
 	lockdep_assert_held(&priv->flow_lock);
 
-	if (!pkts)
+	/* The firmware forwards a steered flow and reports it itself. */
+	if (!pkts || entry->steer)
 		return;
 
 	entry->unread_packets += pkts;
@@ -3151,13 +3176,30 @@ static void ppe_flow_entry_destroy(struct qca_ppe_priv *priv,
 	ppe_flow_free_ingress(priv, entry);
 }
 
+/* Whether the NSS firmware forwards to or from the device of @ifindex, which
+ * is then not a switch port. The firmware's driver looks the ifindex up in the
+ * initial namespace.
+ */
+static bool ppe_flow_fw_carries(struct qca_ppe_priv *priv, int ifindex)
+{
+	bool (*carries)(int ifindex);
+
+	if (ppe_flow_port_by_ifindex(priv, &init_net, ifindex) >= 0)
+		return false;
+
+	guard(rcu)();
+	carries = rcu_dereference(priv->fw_carries);
+
+	return carries && carries(ifindex);
+}
+
 /* Encode the flow entry and its host half. The key is always the tuple as the
  * packet arrives: the destination address in the flow entry, the source address
  * in the host entry.
  */
 static void ppe_flow_encode(struct ppe_flow_data *data, bool v6, bool snat,
-			    bool dnat, u32 nexthop, u32 src_if, u32 *fw,
-			    u32 *hw)
+			    bool dnat, bool steer, u32 nexthop, u32 src_if,
+			    u32 *fw, u32 *hw)
 {
 	u32 fwd;
 
@@ -3179,11 +3221,18 @@ static void ppe_flow_encode(struct ppe_flow_data *data, bool v6, bool snat,
 	ppe_entry_set(fw, PPE_FLOW_E_PRI_PROFILE_OFF,
 		      PPE_FLOW_E_PRI_PROFILE_LEN, data->priority);
 
-	fwd = snat ? PPE_FLOW_FWD_SNAT : dnat ? PPE_FLOW_FWD_DNAT :
-						PPE_FLOW_FWD_ROUTE;
+	fwd = steer ? PPE_FLOW_FWD_BRIDGE : snat ? PPE_FLOW_FWD_SNAT :
+	      dnat ? PPE_FLOW_FWD_DNAT : PPE_FLOW_FWD_ROUTE;
 	ppe_entry_set(fw, PPE_FLOW_E_FWD_TYPE_OFF, PPE_FLOW_E_FWD_TYPE_LEN, fwd);
-	ppe_entry_set(fw, PPE_FLOW_E_NEXTHOP_OFF, PPE_FLOW_E_NEXTHOP_LEN,
-		      nexthop);
+	/* A bridged entry holds its egress port where a routed one holds
+	 * the nexthop, with no tag format to apply.
+	 */
+	if (steer)
+		ppe_entry_set(fw, PPE_FLOW_E_PORT_OFF, PPE_FLOW_E_PORT_LEN,
+			      QCA_PPE_CPU_PORT);
+	else
+		ppe_entry_set(fw, PPE_FLOW_E_NEXTHOP_OFF,
+			      PPE_FLOW_E_NEXTHOP_LEN, nexthop);
 	if (snat)
 		ppe_entry_set(fw, PPE_FLOW_E_NEW_PORT_OFF,
 			      PPE_FLOW_E_NEW_PORT_LEN, ntohs(data->sport_new));
@@ -3235,8 +3284,9 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 	struct ppe_flow_entry *entry;
 	struct ppe_flow_data data = {};
 	struct flow_action_entry *act;
-	bool snat, dnat, v6, uplink_in = false;
+	bool snat, dnat, v6, steer, uplink_in = false;
 	int i, ret, nfw, nhw, iport;
+	int iifindex;
 	u8 vp = 0;
 
 	guard(mutex)(&priv->flow_lock);
@@ -3251,6 +3301,7 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 		struct flow_match_meta match;
 
 		flow_rule_match_meta(rule, &match);
+		iifindex = match.key->ingress_ifindex;
 		/* The index is the flowtable's, in the flowtable's namespace,
 		 * and the uplink device is one of the initial namespace. A
 		 * flow that did not arrive on a switch port, Wi-Fi included,
@@ -3443,6 +3494,23 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 	if (i >= 0 && ppe_port_host_qdisc(priv, i))
 		return ppe_flow_reject(priv, PPE_REJECT_HOST_QDISC);
 
+	/* A connection the NSS firmware carries has one owner per direction.
+	 * The direction from a device of the firmware is the firmware's: it
+	 * forwards those frames without the host, so a virtual port's entry for
+	 * them would be a second owner. A flow from a virtual port is never
+	 * steered: like any flow of one that leaves by the CPU, its frames
+	 * would only come back to the host, which hands them to the firmware's
+	 * device itself.
+	 */
+	if (vp) {
+		if (ppe_flow_fw_carries(priv, iifindex))
+			return ppe_flow_reject(priv, PPE_REJECT_FW_FLOW);
+		steer = false;
+	} else {
+		steer = net_eq(dev_net(data.odev), &init_net) &&
+			ppe_flow_fw_carries(priv, data.odev->ifindex);
+	}
+
 	switch (data.addr_type) {
 	case FLOW_DISSECTOR_KEY_IPV4_ADDRS: {
 		struct flow_match_ipv4_addrs match;
@@ -3482,8 +3550,11 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 	data.sport_new = data.sport;
 	data.dport_new = data.dport;
 
+	/* The firmware translates a steered connection; the switch only
+	 * hands it over.
+	 */
 	flow_action_for_each(i, act, &rule->action) {
-		if (act->id != FLOW_ACTION_MANGLE)
+		if (steer || act->id != FLOW_ACTION_MANGLE)
 			continue;
 
 		switch (act->mangle.htype) {
@@ -3556,7 +3627,11 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 
 	/* ppe_flow_shape() tells a virtual port's flow by it. */
 	entry->vpf.key.vp = vp;
-	ret = ppe_flow_alloc_egress(priv, &data, snat, dnat, entry);
+	entry->steer = steer;
+	if (steer)
+		entry->oport = QCA_PPE_CPU_PORT;
+	else
+		ret = ppe_flow_alloc_egress(priv, &data, snat, dnat, entry);
 	if (ret) {
 		priv->flow_reject[ret == -ENOSPC ? PPE_REJECT_RESOURCE :
 				  PPE_REJECT_EGRESS_PORT]++;
@@ -3593,8 +3668,8 @@ static int ppe_flow_offload_replace(struct ppe_flow_block *fb,
 		}
 	}
 
-	ppe_flow_encode(&data, v6, snat, dnat, entry->nexthop, entry->src_if,
-			fw, hw);
+	ppe_flow_encode(&data, v6, snat, dnat, steer, entry->nexthop,
+			entry->src_if, fw, hw);
 
 	nfw = v6 ? PPE_FLOW_ENTRY_WORDS_V6 : PPE_FLOW_ENTRY_WORDS_V4;
 	nhw = v6 ? PPE_HOST_ENTRY_WORDS_V6 : PPE_HOST_ENTRY_WORDS_V4;
@@ -3689,6 +3764,8 @@ static int ppe_flow_offload_stats(struct qca_ppe_priv *priv,
 				       ppe_flow_ht_params);
 	if (!entry)
 		return -ENOENT;
+	if (entry->steer)
+		return 0;
 
 	/* The hit counter does not advance for every forwarding type, but any
 	 * hit rewinds the entry's age to its maximum while the hardware

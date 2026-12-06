@@ -292,6 +292,7 @@ static const char * const ppe_flow_reject_name[] = {
 	[PPE_REJECT_RESOURCE]		= "table_full",
 	[PPE_REJECT_HW_OP]		= "hardware_op_failed",
 	[PPE_REJECT_HOST_QDISC]		= "port_host_qdisc",
+	[PPE_REJECT_FW_FLOW]		= "nss_firmware_flow",
 };
 
 static int ppe_offload_show(struct seq_file *s, void *data)
@@ -382,7 +383,7 @@ static void ppe_flow_age_timer_set(struct qca_ppe_priv *priv, u32 *ctrl)
  * the table set. A pattern left at its reset value matches every TCP packet,
  * so the patterns are written before their exceptions are enabled.
  */
-static void ppe_flow_excep_init(struct qca_ppe_priv *priv)
+void ppe_flow_excep_init(struct qca_ppe_priv *priv)
 {
 	static const u8 rdt[] = {
 		0, 1, 2, 3,				/* L2 protocol, PPPoE */
