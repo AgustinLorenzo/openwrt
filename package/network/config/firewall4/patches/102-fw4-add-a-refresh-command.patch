@@ -1,0 +1,3760 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Date: Sun, 15 Nov 2026 04:21:02 +0100
+Subject: [PATCH 3/5] fw4: add a refresh command
+
+"fw4 refresh" tells whether a reload would load another ruleset than
+the one that is loaded, and brings the devices of the flowtable up to
+date in place. It exits with 0 only if all of this holds:
+
+- A ruleset is loaded and nft accepted it. start and reload now keep
+  what nft lists after a successful load in /var/run/fw4.loaded: the
+  fw4 table without counters and set elements, and each set that the
+  ruleset fills from "entry" options or a "loadfile" with its elements.
+- nft still lists that. A table that was deleted, flushed or changed
+  by anything but fw4 does not, and neither does such a set after an
+  element was added or deleted, or has expired.
+- The ruleset has no includes: no include section in the
+  configuration, no file below /usr/share/nftables.d, and no file in
+  /etc/nftables.d with anything but comments in it, which is what the
+  file installed there by this package holds. What an included file or
+  a script loads is not part of the rendered ruleset.
+- The ruleset rendered now equals the one rendered for that load,
+  which start and reload keep in /var/run/fw4.ruleset. The rendering
+  takes in everything else a reload reads: the uci configuration, the
+  networks, zones and rules on ubus, the devices in sysfs, the
+  available helpers and the set files.
+
+It exits with 1 in every other case, which means that the firewall
+needs a reload. The command takes the lock that start, stop and reload
+take.
+
+The device list of the flowtable is left out of both comparisons.
+The flowtable lists the devices below the zone devices and the wireless
+interfaces of the zone networks, and a reload that only has to change
+that list deletes the flowtable with every flow in it. The refresh
+compares the list with the devices of the loaded flowtable and prints
+the difference for nft, which adds and deletes them in one transaction
+and keeps the flowtable and its flows. The statement that adds devices
+repeats the counter and the offload flag, because an update replaces
+the flags of the flowtable. A ruleset that gains or loses the flowtable
+or its offload flag differs in the comparison. If nft refuses the
+transaction, the command exits with 1.
+
+Known limitations:
+
+- A ruleset with an include always gets the answer 1. The comments-only
+  test reads the files in /etc/nftables.d when the ruleset is rendered,
+  not when nft includes them.
+- The elements of a set without entries and loadfile are not compared.
+  Such a set is filled while the ruleset is loaded, by rules or by
+  another program like dnsmasq, so its elements say nothing about the
+  ruleset. An element that somebody adds to or deletes from such a set
+  by hand goes unnoticed.
+- A set that the ruleset fills and that has a timeout differs as soon
+  as an element has expired.
+- The element count that nft prints for a set with a size is left out
+  of the listing, so a set that fills at runtime does not differ by it.
+- /var/run/fw4.ruleset holds the rendered ruleset with the contents of
+  the set files, and /var/run/fw4.loaded the elements of the sets the
+  ruleset fills, until the next load. Every refresh renders the ruleset
+  and lists those sets again.
+
+The fs mock of the tests now returns what a test wrote to a file, so
+that a test can load a ruleset and refresh afterwards with other
+fixtures. tests/lib/fw4-shell runs the shell scripts of the package
+against stubs of utpl and nft. The tests hand their own exit() to
+main.uc, since an exit() below include() crashes the ucode interpreter
+that runs them.
+
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+ root/sbin/fw4                                |  54 +++++-
+ root/usr/share/firewall4/main.uc             |  50 +++++-
+ root/usr/share/ucode/fw4.uc                  |  99 +++++++++++
+ tests/07_refresh/01_unchanged                | 136 ++++++++++++++
+ tests/07_refresh/02_uci_change               | 117 ++++++++++++
+ tests/07_refresh/03_address_change           | 135 ++++++++++++++
+ tests/07_refresh/04_data_zone                | 136 ++++++++++++++
+ tests/07_refresh/05_data_rule                | 144 +++++++++++++++
+ tests/07_refresh/06_service_rule             | 110 ++++++++++++
+ tests/07_refresh/07_include_file             | 106 +++++++++++
+ tests/07_refresh/08_include_file_comments    | 109 ++++++++++++
+ tests/07_refresh/09_include_file_added       | 106 +++++++++++
+ tests/07_refresh/10_include_section          | 106 +++++++++++
+ tests/07_refresh/11_include_auto             | 113 ++++++++++++
+ tests/07_refresh/12_script_include           | 105 +++++++++++
+ tests/07_refresh/13_ipset_loadfile_change    | 110 ++++++++++++
+ tests/07_refresh/14_ipset_entry_change       | 134 ++++++++++++++
+ tests/07_refresh/15_ipset_names              | 122 +++++++++++++
+ tests/07_refresh/16_ipset_names_stale        | 106 +++++++++++
+ tests/07_refresh/17_flowtable_unchanged      | 110 ++++++++++++
+ tests/07_refresh/18_flowtable_device_add     | 135 ++++++++++++++
+ tests/07_refresh/19_flowtable_device_remove  | 135 ++++++++++++++
+ tests/07_refresh/20_flowtable_wireless_name  | 162 +++++++++++++++++
+ tests/07_refresh/21_flowtable_no_devices     | 128 ++++++++++++++
+ tests/07_refresh/22_flowtable_offloading_off | 131 ++++++++++++++
+ tests/07_refresh/23_flowtable_hw_change      | 135 ++++++++++++++
+ tests/08_scripts/01_refresh                  | 177 +++++++++++++++++++
+ tests/lib/fw4-shell                          |  89 ++++++++++
+ tests/lib/mocklib.uc                         |  10 ++
+ tests/lib/mocklib/fs.uc                      |  24 ++-
+ tests/mocks/fs/glob~_etc_nftables_d_nft.json |   1 +
+ 31 files changed, 3327 insertions(+), 8 deletions(-)
+ create mode 100644 tests/07_refresh/01_unchanged
+ create mode 100644 tests/07_refresh/02_uci_change
+ create mode 100644 tests/07_refresh/03_address_change
+ create mode 100644 tests/07_refresh/04_data_zone
+ create mode 100644 tests/07_refresh/05_data_rule
+ create mode 100644 tests/07_refresh/06_service_rule
+ create mode 100644 tests/07_refresh/07_include_file
+ create mode 100644 tests/07_refresh/08_include_file_comments
+ create mode 100644 tests/07_refresh/09_include_file_added
+ create mode 100644 tests/07_refresh/10_include_section
+ create mode 100644 tests/07_refresh/11_include_auto
+ create mode 100644 tests/07_refresh/12_script_include
+ create mode 100644 tests/07_refresh/13_ipset_loadfile_change
+ create mode 100644 tests/07_refresh/14_ipset_entry_change
+ create mode 100644 tests/07_refresh/15_ipset_names
+ create mode 100644 tests/07_refresh/16_ipset_names_stale
+ create mode 100644 tests/07_refresh/17_flowtable_unchanged
+ create mode 100644 tests/07_refresh/18_flowtable_device_add
+ create mode 100644 tests/07_refresh/19_flowtable_device_remove
+ create mode 100644 tests/07_refresh/20_flowtable_wireless_name
+ create mode 100644 tests/07_refresh/21_flowtable_no_devices
+ create mode 100644 tests/07_refresh/22_flowtable_offloading_off
+ create mode 100644 tests/07_refresh/23_flowtable_hw_change
+ create mode 100644 tests/08_scripts/01_refresh
+ create mode 100755 tests/lib/fw4-shell
+ create mode 100644 tests/mocks/fs/glob~_etc_nftables_d_nft.json
+
+diff --git a/root/sbin/fw4 b/root/sbin/fw4
+index d9ac8a1..e0e2b18 100755
+--- a/root/sbin/fw4
++++ b/root/sbin/fw4
+@@ -5,6 +5,8 @@ set -o pipefail
+ MAIN=/usr/share/firewall4/main.uc
+ LOCK=/var/run/fw4.lock
+ STATE=/var/run/fw4.state
++LOADED=/var/run/fw4.loaded
++SETS=/var/run/fw4.sets
+ VERBOSE=
+ 
+ [ -e /dev/stdin ] && STDIN=/dev/stdin || STDIN=/proc/self/fd/0
+@@ -16,6 +18,21 @@ die() {
+ 	exit 1
+ }
+ 
++# List the fw4 table the way a refresh compares it: without counters and
++# set elements, then the sets which the ruleset fills with their elements.
++# The devices of the flowtable are left out, a refresh updates them, and
++# so is the element count nft prints for a set with a size.
++snapshot() {
++	local set
++
++	nft -s -t list table inet fw4 | sed -e '/^[[:space:]]*devices = /d' \
++		-e 's/[[:space:]]*# count [0-9]*$//' || return 1
++
++	for set in $(cat $SETS 2>/dev/null); do
++		nft -s list set inet fw4 "$set" || return 1
++	done
++}
++
+ start() {
+ 	{
+ 		flock -x 1000
+@@ -32,8 +49,13 @@ start() {
+ 			;;
+ 		esac
+ 
++		# Keep what nft lists after a successful load, so that a refresh
++		# can tell whether the table is still the same
++		rm -f $LOADED
++
+ 		ACTION=start \
+-			utpl -S $MAIN | nft $VERBOSE -f $STDIN
++			utpl -S $MAIN | nft $VERBOSE -f $STDIN &&
++			snapshot >$LOADED
+ 
+ 		ACTION=includes \
+ 			utpl -S $MAIN
+@@ -68,6 +90,20 @@ flush() {
+ 	} 1000>$LOCK
+ }
+ 
++refresh() {
++	{
++		flock -x 1000
++
++		[ -f $STATE -a -f $LOADED ] || return 1
++
++		snapshot 2>/dev/null | cmp -s - $LOADED || return 1
++
++		# Prints the changes to the devices of the flowtable, if any
++		ACTION=refresh \
++			utpl -S $MAIN | nft $VERBOSE -f $STDIN
++	} 1000>$LOCK
++}
++
+ reload_sets() {
+ 	ACTION=reload-sets \
+ 		flock -x $LOCK utpl -S $MAIN | nft $VERBOSE -f $STDIN
+@@ -123,6 +159,9 @@ case "$1" in
+ 	reload-sets)
+ 		reload_sets
+ 	;;
++	refresh)
++		refresh
++	;;
+ 	network|device|zone)
+ 		lookup "$@"
+ 	;;
+@@ -141,6 +180,19 @@ Usage:
+     ruleset.
+ 
+ 
++  $0 [-q] refresh
++
++    Test whether a reload would load another ruleset than the one that
++    is loaded, and update the devices of the flowtable in place.
++
++    Exits with code 0 only if the fw4 table is as the last start or
++    reload left it and a reload would load the same ruleset again,
++    apart from the flowtable devices. Exits with code 1 if not, or if
++    that cannot be told, which means that the firewall needs a reload.
++    It cannot be told for a ruleset with includes, and the elements of
++    a set are only looked at if the ruleset fills that set.
++
++
+   $0 [-q] print
+ 
+     Print the rendered ruleset.
+diff --git a/root/usr/share/firewall4/main.uc b/root/usr/share/firewall4/main.uc
+index 36df85f..54b6429 100644
+--- a/root/usr/share/firewall4/main.uc
++++ b/root/usr/share/firewall4/main.uc
+@@ -55,7 +55,48 @@ function reload_sets() {
+ function render_ruleset(use_statefile) {
+ 	fw4.load(use_statefile);
+ 
+-	include("templates/ruleset.uc", { fw4, type, exists, length, include });
++	return render("templates/ruleset.uc", { fw4, type, exists, length, include });
++}
++
++function load_ruleset() {
++	let ruleset = render_ruleset(true);
++
++	fw4.save_ruleset(ruleset);
++	print(ruleset);
++}
++
++function refresh() {
++	// Render what a reload would load and compare it with what the
++	// last one did load. sbin/fw4 has compared the table in the kernel
++	// with the one that this load left behind.
++	let ruleset = render_ruleset(false);
++
++	if (!fw4.is_loaded_ruleset(ruleset))
++		return false;
++
++	// The comparison leaves out the devices of the flowtable, which is
++	// there with the same flags if the ruleset has one.
++	let update = fw4.flowtable_update(ruleset);
++
++	if (length(update.removed)) {
++		print("delete flowtable inet fw4 ft {\n");
++		print(`	devices = ${fw4.set(update.removed, true)};\n`);
++		print("}\n");
++	}
++
++	// an update replaces the flags of the flowtable, so repeat them
++	if (length(update.added)) {
++		print("add flowtable inet fw4 ft {\n");
++		print(`	devices = ${fw4.set(update.added, true)};\n`);
++		print("	counter;\n");
++
++		if (fw4.default_option("flow_offloading_hw"))
++			print("	flags offload;\n");
++
++		print("}\n");
++	}
++
++	return true;
+ }
+ 
+ function lookup_network(net) {
+@@ -137,10 +178,13 @@ function run_includes() {
+ 
+ switch (getenv("ACTION")) {
+ case "start":
+-	return render_ruleset(true);
++	return load_ruleset();
+ 
+ case "print":
+-	return render_ruleset(false);
++	return print(render_ruleset(false));
++
++case "refresh":
++	return exit(refresh() ? 0 : 1);
+ 
+ case "reload-sets":
+ 	return reload_sets();
+diff --git a/root/usr/share/ucode/fw4.uc b/root/usr/share/ucode/fw4.uc
+index e5ec66e..7ae7c6b 100644
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -3,6 +3,8 @@ const uci = require("uci");
+ const ubus = require("ubus");
+ 
+ const STATEFILE = "/var/run/fw4.state";
++const RULESETFILE = "/var/run/fw4.ruleset";
++const SETSFILE = "/var/run/fw4.sets";
+ 
+ const PARSE_LIST   = 0x01;
+ const FLATTEN_LIST = 0x02;
+@@ -441,6 +443,7 @@ function map_setmatch(set, match, proto) {
+ const IFNAMSIZ = 16;
+ const wds_port_re = /^(.+)\.sta[0-9]+$/;
+ const wireless_uevent_re = /^DEVTYPE=wlan$/;
++const flowtable_devices_re = /\n\t\tdevices = \{ ([^\n]*) \};\n/;
+ 
+ function device_is_wireless(devname) {
+ 	let uevent = fs.readfile(`/sys/class/net/${devname}/uevent`);
+@@ -696,6 +699,102 @@ return {
+ 		return false;
+ 	},
+ 
++	// Whether a reload does anything that the rendered ruleset does not
++	// show: let nft include a file or run a script. A file below
++	// /etc/nftables.d that holds nothing but comments, like the one that
++	// comes with this package, includes nothing.
++	has_includes: function() {
++		if (length(this.state.includes))
++			return true;
++
++		for (let path in fs.glob("/etc/nftables.d/*.nft"))
++			for (let line in split(fs.readfile(path) ?? "?", "\n"))
++				if (!match(line, /^[ \t]*(#|$)/))
++					return true;
++
++		return false;
++	},
++
++	// Describe what a reload hands to nft. Returns null if the rendered
++	// ruleset does not tell that. The devices of the flowtable are left
++	// out, flowtable_update() compares them with the ones it has.
++	describe_ruleset: function(ruleset) {
++		if (this.has_includes())
++			return null;
++
++		// this line depends on the flowtable being loaded, not on what
++		// gets loaded
++		let desc = replace(ruleset,
++			"flush table inet fw4\ndelete flowtable inet fw4 ft\n",
++			"flush table inet fw4\n");
++
++		return replace(desc, flowtable_devices_re, "\n");
++	},
++
++	// The devices to drop from and to add to the loaded flowtable so that
++	// it holds the ones in the rendered ruleset. It takes both in place,
++	// which keeps the flows it holds.
++	flowtable_update: function(ruleset) {
++		let names = (list) => list ? map(split(list, ", "), d => trim(d, '"')) : [];
++		let devices = names(match(ruleset, flowtable_devices_re)?.[1]);
++
++		if (!length(devices))
++			return { removed: [], added: [] };
++
++		let nft = fs.popen("/usr/sbin/nft list flowtable inet fw4 ft 2>/dev/null", "r");
++		let loaded = [];
++
++		if (nft) {
++			loaded = names(match(nft.read("all"), /devices = \{ ([^}]*) \}/)?.[1]);
++			nft.close();
++		}
++
++		return {
++			removed: filter(loaded, d => !(d in devices)),
++			added: filter(devices, d => !(d in loaded))
++		};
++	},
++
++	// The names of the sets that the ruleset fills. Sets without entries
++	// are filled while the ruleset is loaded, by rules or other programs.
++	static_sets: function() {
++		let names = "";
++
++		for (let set in this.ipsets())
++			if (length(set.entries) || set.loadfile)
++				names += `${set.name}\n`;
++
++		return names;
++	},
++
++	// Keep the description of the ruleset that gets loaded, and the names
++	// of the sets whose elements sbin/fw4 is to list with the table
++	save_ruleset: function(ruleset) {
++		let files = {
++			[RULESETFILE]: this.describe_ruleset(ruleset) ?? "",
++			[SETSFILE]: this.static_sets()
++		};
++
++		for (let path, content in files) {
++			let fd = fs.open(path, "w");
++
++			if (fd) {
++				fd.write(content);
++				fd.close();
++			}
++			else {
++				warn(`Unable to write '${path}': ${fs.error()}\n`);
++			}
++		}
++	},
++
++	is_loaded_ruleset: function(ruleset) {
++		let desc = this.describe_ruleset(ruleset);
++
++		return (desc != null && desc == fs.readfile(RULESETFILE) &&
++		        this.static_sets() == (fs.readfile(SETSFILE) ?? ""));
++	},
++
+ 	read_state: function() {
+ 		let fd = fs.open(STATEFILE, "r");
+ 		let state = null;
+diff --git a/tests/07_refresh/01_unchanged b/tests/07_refresh/01_unchanged
+new file mode 100644
+index 0000000..7cc2408
+--- /dev/null
++++ b/tests/07_refresh/01_unchanged
+@@ -0,0 +1,136 @@
++Testing that a refresh asks for no reload when a reload would load the
++ruleset that is loaded. The DHCP client of the wan interface got another
++lease time, which netifd reports as an update of the interface data.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 1800
++			}
++		}
++	]
++}
++-- End --
++
++-- Expect stdout --
++exit 0
++-- End --
+diff --git a/tests/07_refresh/02_uci_change b/tests/07_refresh/02_uci_change
+new file mode 100644
+index 0000000..e1937e5
+--- /dev/null
++++ b/tests/07_refresh/02_uci_change
+@@ -0,0 +1,117 @@
++Testing that a refresh asks for a reload when the firewall configuration
++was changed after the ruleset was loaded: the wan zone now drops input.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0,
++			"input": "ACCEPT"
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0,
++			"input": "DROP"
++		}
++	]
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/03_address_change b/tests/07_refresh/03_address_change
+new file mode 100644
+index 0000000..4776104
+--- /dev/null
++++ b/tests/07_refresh/03_address_change
+@@ -0,0 +1,135 @@
++Testing that a refresh asks for a reload when an address of a network
++is in another subnet than the one the ruleset was loaded with.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "203.0.113.9",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/04_data_zone b/tests/07_refresh/04_data_zone
+new file mode 100644
+index 0000000..6a68f5e
+--- /dev/null
++++ b/tests/07_refresh/04_data_zone
+@@ -0,0 +1,136 @@
++Testing that a refresh asks for a reload when a protocol handler assigns
++an interface to another zone through the interface data.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600,
++				"zone": "lan"
++			}
++		}
++	]
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/05_data_rule b/tests/07_refresh/05_data_rule
+new file mode 100644
+index 0000000..26eb856
+--- /dev/null
++++ b/tests/07_refresh/05_data_rule
+@@ -0,0 +1,144 @@
++Testing that a refresh asks for a reload when the interface data carries
++a firewall rule that the ruleset was not loaded with.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600,
++				"firewall": [
++					{
++						"type": "rule",
++						"src": "wan",
++						"proto": "udp",
++						"dest_port": "546",
++						"target": "ACCEPT"
++					}
++				]
++			}
++		}
++	]
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/06_service_rule b/tests/07_refresh/06_service_rule
+new file mode 100644
+index 0000000..f7ff5dd
+--- /dev/null
++++ b/tests/07_refresh/06_service_rule
+@@ -0,0 +1,110 @@
++Testing that a refresh asks for a reload when a procd service publishes
++a firewall rule that the ruleset was not loaded with.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/ubus/service~get_data~type-firewall.json --
++{
++	"example": {
++		"firewall": [
++			{
++				"type": "rule",
++				"src": "wan",
++				"proto": "tcp",
++				"dest_port": "8080",
++				"target": "ACCEPT"
++			}
++		]
++	}
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/07_include_file b/tests/07_refresh/07_include_file
+new file mode 100644
+index 0000000..938594d
+--- /dev/null
++++ b/tests/07_refresh/07_include_file
+@@ -0,0 +1,106 @@
++Testing that a refresh asks for a reload when nft includes a file from
++the ruleset, since the ruleset does not tell what that file loads.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/glob~_etc_nftables_d_nft.json --
++[
++	"/etc/nftables.d/10-custom.nft"
++]
++-- End --
++
++-- File fs/open~_etc_nftables_d_10-custom_nft.txt --
++chain user_forward {
++	type filter hook forward priority -1; policy accept;
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/08_include_file_comments b/tests/07_refresh/08_include_file_comments
+new file mode 100644
+index 0000000..d1057bb
+--- /dev/null
++++ b/tests/07_refresh/08_include_file_comments
+@@ -0,0 +1,109 @@
++Testing that a refresh asks for no reload when the files below
++/etc/nftables.d hold nothing but comments, like the one that comes with
++the package.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/glob~_etc_nftables_d_nft.json --
++[
++	"/etc/nftables.d/10-custom.nft"
++]
++-- End --
++
++-- File fs/open~_etc_nftables_d_10-custom_nft.txt --
++## Uncomment the chain below to stage rules
++
++# chain user_forward {
++	# type filter hook forward priority -1;
++# }
++-- End --
++
++-- Expect stdout --
++exit 0
++-- End --
+diff --git a/tests/07_refresh/09_include_file_added b/tests/07_refresh/09_include_file_added
+new file mode 100644
+index 0000000..af862a9
+--- /dev/null
++++ b/tests/07_refresh/09_include_file_added
+@@ -0,0 +1,106 @@
++Testing that a refresh asks for a reload when a file appeared that nft
++would include from the ruleset.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/fs/glob~_etc_nftables_d_nft.json --
++[
++	"/etc/nftables.d/10-custom.nft"
++]
++-- End --
++
++-- File after/fs/open~_etc_nftables_d_10-custom_nft.txt --
++chain user_forward {
++	type filter hook forward priority -1; policy accept;
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/10_include_section b/tests/07_refresh/10_include_section
+new file mode 100644
+index 0000000..287b2f3
+--- /dev/null
++++ b/tests/07_refresh/10_include_section
+@@ -0,0 +1,106 @@
++Testing that a refresh asks for a reload when the configuration has an
++include section for a file with nftables rules.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	],
++	"include": [
++		{
++			"path": "/etc/firewall.nft",
++			"type": "nftables",
++			"position": "chain-pre",
++			"chain": "input"
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_etc_firewall_nft.txt --
++tcp dport 22 accept
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/11_include_auto b/tests/07_refresh/11_include_auto
+new file mode 100644
+index 0000000..e0473c5
+--- /dev/null
++++ b/tests/07_refresh/11_include_auto
+@@ -0,0 +1,113 @@
++Testing that a refresh asks for a reload when a package has put a file
++below /usr/share/nftables.d, which the ruleset includes by itself.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/glob~_usr_share_nftables_d_table-pre_nft.json --
++[
++	"/usr/share/nftables.d/table-pre/10-pkg.nft"
++]
++-- End --
++
++-- File fs/access~_usr_share_nftables_d_table-pre_10-pkg_nft.txt --
++true
++-- End --
++
++-- File fs/open~_usr_share_nftables_d_table-pre_10-pkg_nft.txt --
++# nothing
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
++
++-- Expect stderr --
++[!] Automatically including '/usr/share/nftables.d/table-pre/10-pkg.nft'
++[!] Automatically including '/usr/share/nftables.d/table-pre/10-pkg.nft'
++-- End --
+diff --git a/tests/07_refresh/12_script_include b/tests/07_refresh/12_script_include
+new file mode 100644
+index 0000000..112c858
+--- /dev/null
++++ b/tests/07_refresh/12_script_include
+@@ -0,0 +1,105 @@
++Testing that a refresh asks for a reload when the configuration has a
++script include, which runs on every reload.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	],
++	"include": [
++		{
++			"path": "/etc/firewall.script",
++			"type": "script",
++			"fw4_compatible": "1"
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_etc_firewall_script.txt --
++true
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/13_ipset_loadfile_change b/tests/07_refresh/13_ipset_loadfile_change
+new file mode 100644
+index 0000000..e08691c
+--- /dev/null
++++ b/tests/07_refresh/13_ipset_loadfile_change
+@@ -0,0 +1,110 @@
++Testing that a refresh asks for a reload when the file a set is filled
++from was changed after the ruleset was loaded.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	],
++	"ipset": [
++		{
++			"name": "blocked",
++			"match": "src_ip",
++			"loadfile": "/etc/blocked.txt"
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_etc_blocked_txt.txt --
++192.0.2.1
++-- End --
++
++-- File after/fs/open~_etc_blocked_txt.txt --
++192.0.2.1
++192.0.2.2
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/14_ipset_entry_change b/tests/07_refresh/14_ipset_entry_change
+new file mode 100644
+index 0000000..55e8501
+--- /dev/null
++++ b/tests/07_refresh/14_ipset_entry_change
+@@ -0,0 +1,134 @@
++Testing that a refresh asks for a reload when the configuration lists
++another entry for a set than the ruleset was loaded with.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	],
++	"ipset": [
++		{
++			"name": "blocked",
++			"match": "src_ip",
++			"entry": [
++				"192.0.2.1"
++			]
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File after/uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	],
++	"ipset": [
++		{
++			"name": "blocked",
++			"match": "src_ip",
++			"entry": [
++				"192.0.2.1",
++				"192.0.2.2"
++			]
++		}
++	]
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/15_ipset_names b/tests/07_refresh/15_ipset_names
+new file mode 100644
+index 0000000..4d52d84
+--- /dev/null
++++ b/tests/07_refresh/15_ipset_names
+@@ -0,0 +1,122 @@
++Testing which sets a load names as filled by the ruleset, which are the
++ones that sbin/fw4 lists with their elements: those with entries or with
++a file to load them from, not the ones that get filled later on.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	print(require('fs').readfile('/var/run/fw4.sets'));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	],
++	"ipset": [
++		{
++			"name": "listed",
++			"match": "src_ip",
++			"entry": [
++				"192.0.2.9"
++			]
++		},
++		{
++			"name": "blocked",
++			"match": "src_ip",
++			"loadfile": "/etc/blocked.txt"
++		},
++		{
++			"name": "seen",
++			"match": "src_ip",
++			"timeout": "3600"
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_etc_blocked_txt.txt --
++192.0.2.1
++-- End --
++
++-- Expect stdout --
++listed
++blocked
++exit 0
++-- End --
+diff --git a/tests/07_refresh/16_ipset_names_stale b/tests/07_refresh/16_ipset_names_stale
+new file mode 100644
+index 0000000..37e0d1a
+--- /dev/null
++++ b/tests/07_refresh/16_ipset_names_stale
+@@ -0,0 +1,106 @@
++Testing that a refresh asks for a reload when the file with the names of
++the sets to list does not name the sets that the ruleset fills, as it is
++the case after that file could not be written.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	require('fs').open('/var/run/fw4.sets', 'w').write('other\n');
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	],
++	"ipset": [
++		{
++			"name": "listed",
++			"match": "src_ip",
++			"entry": [
++				"192.0.2.9"
++			]
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/17_flowtable_unchanged b/tests/07_refresh/17_flowtable_unchanged
+new file mode 100644
+index 0000000..4d5cf7e
+--- /dev/null
++++ b/tests/07_refresh/17_flowtable_unchanged
+@@ -0,0 +1,110 @@
++Testing that a refresh leaves the flowtable alone when it holds the
++devices that a reload would list.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File fs/popen~_usr_sbin_nft_list_flowtable_inet_fw4_ft_2_dev_null.txt --
++table inet fw4 {
++	flowtable ft {
++		hook ingress priority filter
++		devices = { "eth0", "eth1" }
++		counter
++	}
++}
++-- End --
++
++-- Expect stdout --
++exit 0
++-- End --
+diff --git a/tests/07_refresh/18_flowtable_device_add b/tests/07_refresh/18_flowtable_device_add
+new file mode 100644
+index 0000000..2a0639e
+--- /dev/null
++++ b/tests/07_refresh/18_flowtable_device_add
+@@ -0,0 +1,135 @@
++Testing that a refresh adds a device to the flowtable in place when it
++joined the bridge of a zone after the ruleset was loaded, and that the
++update repeats the flags of the flowtable.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1",
++			"flow_offloading_hw": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File fs/popen~_usr_sbin_nft_list_flowtable_inet_fw4_ft_2_dev_null.txt --
++table inet fw4 {
++	flowtable ft {
++		hook ingress priority filter
++		devices = { "eth0", "eth1" }
++		flags offload
++		counter
++	}
++}
++-- End --
++
++-- File after/fs/opendir~_sys_class_net_br-lan.json --
++[
++	"lower_eth0",
++	"lower_wlan0"
++]
++-- End --
++
++-- File after/fs/opendir~_sys_class_net_wlan0.json --
++[]
++-- End --
++
++-- File after/fs/open~_sys_class_net_wlan0_uevent.txt --
++DEVTYPE=wlan
++INTERFACE=wlan0
++IFINDEX=9
++-- End --
++
++-- Expect stdout --
++add flowtable inet fw4 ft {
++	devices = { "wlan0", "wlan0.sta*" };
++	counter;
++	flags offload;
++}
++exit 0
++-- End --
+diff --git a/tests/07_refresh/19_flowtable_device_remove b/tests/07_refresh/19_flowtable_device_remove
+new file mode 100644
+index 0000000..9bc8ae8
+--- /dev/null
++++ b/tests/07_refresh/19_flowtable_device_remove
+@@ -0,0 +1,135 @@
++Testing that a refresh drops a device from the flowtable in place when
++it left the bridge of a zone after the ruleset was loaded.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File fs/opendir~_sys_class_net_br-lan.json --
++[
++	"lower_eth0",
++	"lower_eth2"
++]
++-- End --
++
++-- File fs/opendir~_sys_class_net_eth2.json --
++[]
++-- End --
++
++-- File fs/open~_sys_class_net_eth2_uevent.txt --
++INTERFACE=eth2
++IFINDEX=4
++-- End --
++
++-- File after/fs/opendir~_sys_class_net_br-lan.json --
++[
++	"lower_eth0"
++]
++-- End --
++
++-- File fs/popen~_usr_sbin_nft_list_flowtable_inet_fw4_ft_2_dev_null.txt --
++table inet fw4 {
++	flowtable ft {
++		hook ingress priority filter
++		devices = { "eth0", "eth1", "eth2" }
++		counter
++	}
++}
++-- End --
++
++-- Expect stdout --
++delete flowtable inet fw4 ft {
++	devices = { "eth2" };
++}
++exit 0
++-- End --
+diff --git a/tests/07_refresh/20_flowtable_wireless_name b/tests/07_refresh/20_flowtable_wireless_name
+new file mode 100644
+index 0000000..18e6c61
+--- /dev/null
++++ b/tests/07_refresh/20_flowtable_wireless_name
+@@ -0,0 +1,162 @@
++Testing that a refresh adds the interface of a BSS to the flowtable in
++place when netifd lists it for a zone network after the ruleset was
++loaded, before the interface joined the bridge.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File ubus/network.wireless~status.json --
++{
++	"radio0": {
++		"up": true,
++		"interfaces": [
++			{
++				"ifname": "phy0-ap0",
++				"config": {
++					"mode": "ap",
++					"network": [
++						"lan"
++					]
++				}
++			}
++		]
++	}
++}
++-- End --
++
++-- File after/ubus/network.wireless~status.json --
++{
++	"radio0": {
++		"up": true,
++		"interfaces": [
++			{
++				"ifname": "phy0-ap0",
++				"config": {
++					"mode": "ap",
++					"network": [
++						"lan"
++					]
++				}
++			},
++			{
++				"ifname": "phy0-ap1",
++				"config": {
++					"mode": "ap",
++					"network": [
++						"lan"
++					]
++				}
++			}
++		]
++	}
++}
++-- End --
++
++-- File fs/popen~_usr_sbin_nft_list_flowtable_inet_fw4_ft_2_dev_null.txt --
++table inet fw4 {
++	flowtable ft {
++		hook ingress priority filter
++		devices = { "eth0", "eth1", "phy0-ap0", "phy0-ap0.sta*" }
++		counter
++	}
++}
++-- End --
++
++-- Expect stdout --
++add flowtable inet fw4 ft {
++	devices = { "phy0-ap1", "phy0-ap1.sta*" };
++	counter;
++}
++exit 0
++-- End --
+diff --git a/tests/07_refresh/21_flowtable_no_devices b/tests/07_refresh/21_flowtable_no_devices
+new file mode 100644
+index 0000000..5e852e4
+--- /dev/null
++++ b/tests/07_refresh/21_flowtable_no_devices
+@@ -0,0 +1,128 @@
++Testing that a refresh asks for a reload when no device is left for the
++flowtable, since the ruleset then has neither the flowtable nor the rule
++that refers to it.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File after/ubus/network.device~status.json --
++{}
++-- End --
++
++-- File after/fs/opendir~_sys_class_net_br-lan.json --
++[]
++-- End --
++
++-- File after/fs/opendir~_sys_class_net_eth1.json --
++[]
++-- End --
++
++-- File after/fs/open~_sys_class_net_eth1_uevent.txt --
++DEVTYPE=bridge
++INTERFACE=eth1
++-- End --
++
++-- File fs/popen~_usr_sbin_nft_list_flowtable_inet_fw4_ft_2_dev_null.txt --
++table inet fw4 {
++	flowtable ft {
++		hook ingress priority filter
++		devices = { "eth0", "eth1" }
++		counter
++	}
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/22_flowtable_offloading_off b/tests/07_refresh/22_flowtable_offloading_off
+new file mode 100644
+index 0000000..ed18cd3
+--- /dev/null
++++ b/tests/07_refresh/22_flowtable_offloading_off
+@@ -0,0 +1,131 @@
++Testing that a refresh asks for a reload when flow offloading was turned
++off in the configuration while the flowtable is still loaded.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File after/uci/firewall.json --
++{
++	"defaults": [
++		{}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File fs/popen~_usr_sbin_nft_list_flowtable_inet_fw4_ft_2_dev_null.txt --
++table inet fw4 {
++	flowtable ft {
++		hook ingress priority filter
++		devices = { "eth0", "eth1" }
++		counter
++	}
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/07_refresh/23_flowtable_hw_change b/tests/07_refresh/23_flowtable_hw_change
+new file mode 100644
+index 0000000..dd8885a
+--- /dev/null
++++ b/tests/07_refresh/23_flowtable_hw_change
+@@ -0,0 +1,135 @@
++Testing that a refresh asks for a reload when hardware offloading was
++turned on in the configuration, since a flowtable cannot change that
++flag.
++
++-- Testcase --
++{%
++	let main = "./root/usr/share/firewall4/main.uc";
++
++	// load the ruleset, then let the fixtures below after/ take effect
++	render(() => include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'start' : null
++	}));
++
++	unshift(MOCK_SEARCH_PATH, `${MOCK_SEARCH_PATH[0]}/after`);
++
++	include(main, {
++		getenv: (name) => (name == 'ACTION') ? 'refresh' : null,
++		exit: (code) => print(`exit ${code}\n`)
++	});
++%}
++-- End --
++
++-- File fs/open~_var_run_fw4_state.txt --
++null
++-- End --
++
++-- File uci/helpers.json --
++{}
++-- End --
++
++-- File uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File ubus/network.interface~dump.json --
++{
++	"interface": [
++		{
++			"interface": "lan",
++			"up": true,
++			"l3_device": "br-lan",
++			"proto": "static",
++			"device": "br-lan",
++			"ipv4-address": [
++				{
++					"address": "192.168.1.1",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {}
++		},
++		{
++			"interface": "wan",
++			"up": true,
++			"l3_device": "eth1",
++			"proto": "dhcp",
++			"device": "eth1",
++			"ipv4-address": [
++				{
++					"address": "198.51.100.7",
++					"mask": 24
++				}
++			],
++			"ipv6-address": [],
++			"ipv6-prefix-assignment": [],
++			"data": {
++				"leasetime": 3600
++			}
++		}
++	]
++}
++-- End --
++
++-- File fs/open~_proc_version.txt --
++Linux version 6.18.55 (builder@host) (aarch64-openwrt-linux-musl-gcc) #0 SMP
++-- End --
++
++-- File after/uci/firewall.json --
++{
++	"defaults": [
++		{
++			"flow_offloading": "1",
++			"flow_offloading_hw": "1"
++		}
++	],
++	"zone": [
++		{
++			"name": "lan",
++			"network": "lan",
++			"auto_helper": 0
++		},
++		{
++			"name": "wan",
++			"network": "wan",
++			"masq": "1",
++			"auto_helper": 0
++		}
++	]
++}
++-- End --
++
++-- File fs/popen~_usr_sbin_nft_list_flowtable_inet_fw4_ft_2_dev_null.txt --
++table inet fw4 {
++	flowtable ft {
++		hook ingress priority filter
++		devices = { "eth0", "eth1" }
++		counter
++	}
++}
++-- End --
++
++-- Expect stdout --
++exit 1
++-- End --
+diff --git a/tests/08_scripts/01_refresh b/tests/08_scripts/01_refresh
+new file mode 100644
+index 0000000..db1571a
+--- /dev/null
++++ b/tests/08_scripts/01_refresh
+@@ -0,0 +1,177 @@
++Testing when "fw4 refresh" lets the ruleset get rendered and compared at
++all: only if a ruleset is loaded, if nft accepted it, and if nft lists
++the fw4 table and the sets which the ruleset fills the way it did after
++that load. The devices of the flowtable and the elements of other sets
++are not part of that. It asks for a reload if nft refuses the update of
++the flowtable devices.
++
++-- Testcase --
++{%
++	print(mocklib.run(`tests/lib/fw4-shell ${MOCK_SEARCH_PATH[0]}/scenario.sh`));
++%}
++-- End --
++
++-- File scenario.sh --
++check() {
++	fw4 -q refresh
++	echo "$1: refresh exits with $?"
++	calls
++}
++
++loaded() {
++	table "table inet fw4 {
++	flowtable ft {
++		devices = { $1 }
++		counter
++	}
++}"
++}
++
++check "no ruleset loaded"
++
++loaded '"eth0"'
++fw4 -q start
++calls
++check "ruleset loaded"
++
++answer refresh 1
++check "a reload would load another ruleset"
++answer refresh 0
++
++table "table inet fw4 { }"
++check "table changed"
++
++table
++check "table gone"
++
++loaded '"eth0"'
++check "table as loaded again"
++
++answer refresh 0 'add flowtable inet fw4 ft { devices = { "wlan0" }; counter; }'
++check "flowtable devices to update"
++loaded '"eth0", "wlan0"'
++answer refresh 0
++check "flowtable devices updated"
++
++answer refresh 0 'add flowtable inet fw4 ft { devices = { "wlan1" }; counter; }'
++nft_fails
++check "nft refused the update"
++answer refresh 0
++
++sets blocked
++elements blocked "elements = { 192.0.2.1, 192.0.2.2 }"
++elements seen "elements = { 198.51.100.1 }"
++fw4 -q reload
++calls
++check "ruleset with a set that it fills"
++
++elements blocked "elements = { 192.0.2.1 }"
++check "element deleted from that set"
++
++elements blocked "elements = { 192.0.2.1, 192.0.2.2 }"
++check "element back in that set"
++
++elements seen "elements = { 198.51.100.1, 198.51.100.2 }"
++check "element added to a set that the ruleset does not fill"
++
++elements blocked
++check "set gone"
++
++sets
++nft_fails
++fw4 -q reload
++calls
++check "nft refused the ruleset"
++
++fw4 -q reload
++calls
++check "ruleset reloaded"
++
++table "table inet fw4 {
++	set seen {
++		size 65535
++	}
++}"
++fw4 -q reload
++calls
++check "ruleset with a set of a size"
++
++table "table inet fw4 {
++	set seen {
++		size 65535	# count 2
++	}
++}"
++check "elements added to that set"
++
++fw4 -q stop
++calls
++check "ruleset unloaded"
++-- End --
++
++-- Expect stdout --
++no ruleset loaded: refresh exits with 1
++utpl ACTION=start
++nft loads <>
++utpl ACTION=includes
++ruleset loaded: refresh exits with 0
++utpl ACTION=refresh
++nft loads <>
++a reload would load another ruleset: refresh exits with 1
++utpl ACTION=refresh
++nft loads <>
++table changed: refresh exits with 1
++table gone: refresh exits with 1
++table as loaded again: refresh exits with 0
++utpl ACTION=refresh
++nft loads <>
++flowtable devices to update: refresh exits with 0
++utpl ACTION=refresh
++nft loads <add flowtable inet fw4 ft { devices = { "wlan0" }; counter; }>
++flowtable devices updated: refresh exits with 0
++utpl ACTION=refresh
++nft loads <>
++nft refused the update: refresh exits with 1
++utpl ACTION=refresh
++nft loads <add flowtable inet fw4 ft { devices = { "wlan1" }; counter; }>
++utpl ACTION=start
++nft loads <>
++nft lists set blocked
++utpl ACTION=includes
++ruleset with a set that it fills: refresh exits with 0
++nft lists set blocked
++utpl ACTION=refresh
++nft loads <>
++element deleted from that set: refresh exits with 1
++nft lists set blocked
++element back in that set: refresh exits with 0
++nft lists set blocked
++utpl ACTION=refresh
++nft loads <>
++element added to a set that the ruleset does not fill: refresh exits with 0
++nft lists set blocked
++utpl ACTION=refresh
++nft loads <>
++set gone: refresh exits with 1
++nft lists set blocked
++utpl ACTION=start
++nft loads <>
++utpl ACTION=includes
++nft refused the ruleset: refresh exits with 1
++utpl ACTION=start
++nft loads <>
++utpl ACTION=includes
++ruleset reloaded: refresh exits with 0
++utpl ACTION=refresh
++nft loads <>
++utpl ACTION=start
++nft loads <>
++utpl ACTION=includes
++ruleset with a set of a size: refresh exits with 0
++utpl ACTION=refresh
++nft loads <>
++elements added to that set: refresh exits with 0
++utpl ACTION=refresh
++nft loads <>
++nft delete table inet fw4
++ruleset unloaded: refresh exits with 1
++-- End --
+diff --git a/tests/lib/fw4-shell b/tests/lib/fw4-shell
+new file mode 100755
+index 0000000..6b0ef03
+--- /dev/null
++++ b/tests/lib/fw4-shell
+@@ -0,0 +1,89 @@
++#!/usr/bin/env bash
++#
++# fw4-shell <scenario>: run a scenario against the shell scripts of the
++# package. utpl, nft and the other tools they call are stubs which append
++# each call to a log, and /var/run is a temporary directory.
++#
++#   table [text]   what nft lists as table inet fw4, nothing: no table
++#   sets <name>... the sets which utpl names as filled by the ruleset
++#   elements <set> [text]
++#                  what nft lists as that set, nothing: no such set
++#   answer <action> <code> [output]
++#                  exit code and output of utpl for the given ACTION
++#   nft_fails      let nft refuse the next ruleset or transaction
++#   calls          print the log and clear it
++
++export T=$(mktemp -d)
++trap 'rm -rf "$T"' EXIT
++mkdir "$T/bin" "$T/run"
++
++stub() {
++	printf '#!/usr/bin/env bash\n%s\n' "$2" >"$T/bin/$1"
++	chmod +x "$T/bin/$1"
++}
++
++stub flock 'exit 0'
++stub utpl '
++echo "utpl ACTION=$ACTION" >>"$T/calls"
++if [ "$ACTION" = start ]; then
++	touch "$T/run/fw4.state"
++	cat "$T/sets" >"$T/run/fw4.sets"
++fi
++cat "$T/out.$ACTION" 2>/dev/null
++exit $(cat "$T/rc.$ACTION" 2>/dev/null || echo 0)'
++stub nft '
++case "$*" in
++*"list table inet fw4"*)
++	[ -f "$T/table" ] || exit 1
++	cat "$T/table" ;;
++*"list set inet fw4"*)
++	for set; do :; done
++	echo "nft lists set $set" >>"$T/calls"
++	[ -f "$T/set.$set" ] || exit 1
++	cat "$T/set.$set" ;;
++*-f*)
++	echo "nft loads <$(cat)>" >>"$T/calls"
++	if [ -f "$T/nft_fails" ]; then
++		rm "$T/nft_fails"
++		exit 1
++	fi ;;
++*)
++	echo "nft $*" >>"$T/calls" ;;
++esac'
++
++sed -e "1s|.*|#!/usr/bin/env bash|" -e "s|/var/run|$T/run|g" root/sbin/fw4 >"$T/bin/fw4"
++chmod +x "$T/bin/fw4"
++
++PATH="$T/bin:$PATH"
++: >"$T/sets"
++
++table() {
++	rm -f "$T/table"
++	[ $# = 0 ] || echo "$1" >"$T/table"
++}
++
++sets() {
++	printf '%s\n' "$@" >"$T/sets"
++}
++
++elements() {
++	rm -f "$T/set.$1"
++	[ $# = 1 ] || echo "$2" >"$T/set.$1"
++}
++
++answer() {
++	echo "$2" >"$T/rc.$1"
++	printf '%s' "${3:+$3
++}" >"$T/out.$1"
++}
++
++nft_fails() {
++	touch "$T/nft_fails"
++}
++
++calls() {
++	cat "$T/calls" 2>/dev/null
++	: >"$T/calls"
++}
++
++. "$1" 2>&1
+diff --git a/tests/lib/mocklib.uc b/tests/lib/mocklib.uc
+index 896efba..a70211d 100644
+--- a/tests/lib/mocklib.uc
++++ b/tests/lib/mocklib.uc
+@@ -205,6 +205,16 @@ global.mocklib = {
+ 		return res;
+ 	},
+ 
++	/* Run a command for real and return what it prints */
++	run: function(cmdline) {
++		let proc = _fs.popen(cmdline, "r"),
++		    out = proc.read("all");
++
++		proc.close();
++
++		return out;
++	},
++
+ 	I: (...args) => _log('info', ...args),
+ 	N: (...args) => _log('notice', ...args),
+ 	W: (...args) => _log('warn', ...args),
+diff --git a/tests/lib/mocklib/fs.uc b/tests/lib/mocklib/fs.uc
+index 6482e6a..d723d09 100644
+--- a/tests/lib/mocklib/fs.uc
++++ b/tests/lib/mocklib/fs.uc
+@@ -1,6 +1,16 @@
+ let mocklib = global.mocklib,
+     fs = mocklib.require("fs");
+ 
++/* What a test wrote to a file is what it reads from it later on */
++let written = {};
++
++let read_file = (fpath) => {
++	if (exists(written, fpath))
++		return written[fpath];
++
++	return mocklib.read_data_file(sprintf("fs/open~%s.txt", replace(fpath, /[^A-Za-z0-9_-]+/g, '_')));
++};
++
+ return {
+ 	readlink: function(path) {
+ 		mocklib.trace_call("fs", "readlink", { path });
+@@ -87,7 +97,10 @@ return {
+ 	open: (fpath, mode) => {
+ 		let read = (!mode || index(mode, "r") != -1 || index(mode, "+") != -1),
+ 		    path = sprintf("fs/open~%s.txt", replace(fpath, /[^A-Za-z0-9_-]+/g, '_')),
+-		    mock = read ? mocklib.read_data_file(path) : null;
++		    mock = read ? read_file(fpath) : null;
++
++		if (!read)
++			written[fpath] = "";
+ 
+ 		if (read && !mock) {
+ 			mocklib.I("No stdout fixture defined for fs.open() path %s.", fpath);
+@@ -126,7 +139,10 @@ return {
+ 				return rv;
+ 			},
+ 
+-			write: function() {},
++			write: function(data) {
++				if (exists(written, fpath))
++					written[fpath] += data;
++			},
+ 			close: function() {},
+ 
+ 			error: function() {
+@@ -137,9 +153,9 @@ return {
+ 
+ 	readfile: (fpath, limit) => {
+ 		let path = sprintf("fs/open~%s.txt", replace(fpath, /[^A-Za-z0-9_-]+/g, '_')),
+-		    mock = mocklib.read_data_file(path);
++		    mock = read_file(fpath);
+ 
+-		if (!mock) {
++		if (mock == null) {
+ 			mocklib.I("No stdout fixture defined for fs.readfile() path %s.", fpath);
+ 			mocklib.I("Provide a mock output through the following text file:\n%s\n", path);
+ 
+diff --git a/tests/mocks/fs/glob~_etc_nftables_d_nft.json b/tests/mocks/fs/glob~_etc_nftables_d_nft.json
+new file mode 100644
+index 0000000..fe51488
+--- /dev/null
++++ b/tests/mocks/fs/glob~_etc_nftables_d_nft.json
+@@ -0,0 +1 @@
++[]
+-- 
+2.53.0
+

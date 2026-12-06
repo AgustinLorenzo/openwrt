@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Date: Sun, 15 Nov 2026 04:21:18 +0100
+Subject: [PATCH 5/5] init: refresh after a wireless configuration round
+
+netifd sends the service event "netifd.wireless.done" when it has set
+up the interfaces of a wireless device. An interface that is new then,
+such as a BSS that was enabled, raises no interface event if its
+network is up already, so it stays out of the flowtable until the next
+reload.
+
+Run "fw4 refresh" on that event, which adds the interface to the
+flowtable in place. It never reloads: when the refresh cannot vouch for
+the loaded ruleset, such as with an include in it, the ruleset stays as
+it is until the next reload, as it does today.
+
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+ root/etc/init.d/firewall             |  1 +
+ tests/08_scripts/03_wireless_trigger | 50 ++++++++++++++++++++++++++++
+ tests/lib/fw4-shell                  | 11 ++++++
+ 3 files changed, 62 insertions(+)
+ create mode 100644 tests/08_scripts/03_wireless_trigger
+
+diff --git a/root/etc/init.d/firewall b/root/etc/init.d/firewall
+index 9250643..abe0f5c 100755
+--- a/root/etc/init.d/firewall
++++ b/root/etc/init.d/firewall
+@@ -7,6 +7,7 @@ QUIET=""
+ service_triggers() {
+ 	procd_add_reload_trigger firewall
+ 	procd_add_reload_data_trigger firewall
++	procd_add_raw_trigger "netifd.wireless.done" 250 fw4 -q refresh
+ }
+ 
+ restart() {
+diff --git a/tests/08_scripts/03_wireless_trigger b/tests/08_scripts/03_wireless_trigger
+new file mode 100644
+index 0000000..cac5c2d
+--- /dev/null
++++ b/tests/08_scripts/03_wireless_trigger
+@@ -0,0 +1,50 @@
++Testing the command that the init script registers for the end of a
++wireless configuration round: it refreshes, and never reloads, so a
++ruleset the refresh cannot vouch for stays as it is until the next reload.
++
++-- Testcase --
++{%
++	print(mocklib.run(`tests/lib/fw4-shell ${MOCK_SEARCH_PATH[0]}/scenario.sh`));
++%}
++-- End --
++
++-- File scenario.sh --
++round() {
++	echo "$1:"
++	trigger
++	calls
++}
++
++round "no ruleset loaded"
++
++table "table inet fw4 { loaded }"
++fw4 -q start
++calls >/dev/null
++
++round "nothing new"
++
++answer refresh 0 'add flowtable inet fw4 ft { devices = { "phy0-ap1" }; counter; }'
++round "new wireless interface"
++answer refresh 0
++
++round "nothing new"
++
++answer refresh 1
++round "another ruleset to load"
++-- End --
++
++-- Expect stdout --
++no ruleset loaded:
++nothing new:
++utpl ACTION=refresh
++nft loads <>
++new wireless interface:
++utpl ACTION=refresh
++nft loads <add flowtable inet fw4 ft { devices = { "phy0-ap1" }; counter; }>
++nothing new:
++utpl ACTION=refresh
++nft loads <>
++another ruleset to load:
++utpl ACTION=refresh
++nft loads <>
++-- End --
+diff --git a/tests/lib/fw4-shell b/tests/lib/fw4-shell
+index fa840ad..3675e55 100755
+--- a/tests/lib/fw4-shell
++++ b/tests/lib/fw4-shell
+@@ -13,6 +13,7 @@
+ #   nft_fails      let nft refuse the next ruleset or transaction
+ #   hotplug <var=value>...
+ #                  run the interface hotplug script
++#   trigger        run the commands of the raw procd triggers
+ #   calls          print the log and clear it
+ 
+ export T=$(mktemp -d)
+@@ -92,6 +93,16 @@ hotplug() {
+ 	( export "$@"; . "$T/20-firewall" )
+ }
+ 
++trigger() {
++	(
++		procd_add_reload_trigger() { :; }
++		procd_add_reload_data_trigger() { :; }
++		procd_add_raw_trigger() { shift 2; "$@"; }
++		. root/etc/init.d/firewall
++		service_triggers
++	)
++}
++
+ calls() {
+ 	cat "$T/calls" 2>/dev/null
+ 	: >"$T/calls"
+-- 
+2.53.0
+
