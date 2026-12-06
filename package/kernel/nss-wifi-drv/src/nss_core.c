@@ -28,7 +28,7 @@
 #include <linux/of_net.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
-#include <linux/regulator/consumer.h>
+#include <linux/pm_domain.h>
 #include <linux/rtnetlink.h>
 #include <linux/seq_file.h>
 #include <linux/soc/qcom/qca_edma.h>
@@ -129,11 +129,17 @@ struct nss_soc {
 	 * IPQ6018.
 	 */
 	bool level_irqs;
+	/* The highest core rate the NOM corner of the NPU rail carries; a
+	 * faster core needs the TURBO corner. 0 when the rail has no power
+	 * domain to vote on.
+	 */
+	unsigned long nom_max_rate;
 };
 
 static const struct nss_soc nss_ipq8074 = {
 	.clk = nss_clk_ipq8074,
 	.level_irqs = true,
+	.nom_max_rate = 1497600000,
 };
 
 static const struct nss_soc nss_ipq6018 = {
@@ -145,6 +151,75 @@ static const struct nss_soc nss_ipq6018 = {
 #define NSS_CLK_OWN	(NSS_CLK_COUNT - NSS_CLK_FABRIC)
 
 static_assert(ARRAY_SIZE(nss_clk_ipq6018) == NSS_CLK_COUNT);
+
+/* NPU rail performance states, the levels of its power domain. */
+#define NSS_RAIL_NOM			1
+#define NSS_RAIL_TURBO			2
+
+static void nss_rail_drop(void *dev)
+{
+	dev_pm_genpd_set_performance_state(dev, 0);
+}
+
+/* Get the NPU rail corner the core rate needs before the rate is set, and
+ * lower the rate to what the rail grants: TURBO for a core above the highest
+ * NOM rate, NOM for the rest. When the rail does not grant TURBO (a part
+ * without that corner, a domain that refuses it) or the device has no power
+ * domain, the core runs at the highest NOM rate, so it never runs faster than
+ * its rail carries. The clock is set once, here, and never scaled, so there is
+ * no later change to order against the vote.
+ *
+ * The vote is a device-managed action: it goes on every probe error after
+ * this point and when the device goes, after .remove has stopped the core
+ * clocks, since the driver core releases devres before it detaches the
+ * domain.
+ */
+static int nss_rail_vote(struct nss_core *core)
+{
+	unsigned long nom_max = core->soc->nom_max_rate;
+	struct device *dev = core->dev;
+	bool turbo = false;
+	int ret;
+
+	/* No rail data for this SoC: the rate is the device tree's. */
+	if (!nom_max)
+		return 0;
+
+	if (!dev->pm_domain) {
+		if (core->core_rate > nom_max)
+			core->core_rate = nom_max;
+		dev_warn(dev, "no NPU rail power domain, core at %lu Hz\n",
+			 core->core_rate);
+		return 0;
+	}
+
+	if (core->core_rate > nom_max) {
+		ret = dev_pm_genpd_set_performance_state(dev, NSS_RAIL_TURBO);
+		/* The domain refuses every corner until it is set up. */
+		if (ret == -EPROBE_DEFER)
+			return dev_err_probe(dev, ret, "NPU rail\n");
+		if (ret)
+			dev_warn(dev, "NPU rail refused TURBO: %pe\n",
+				 ERR_PTR(ret));
+		turbo = !ret;
+	}
+
+	if (!turbo) {
+		core->core_rate = min(core->core_rate, nom_max);
+		ret = dev_pm_genpd_set_performance_state(dev, NSS_RAIL_NOM);
+		if (ret)
+			return dev_err_probe(dev, ret, "NPU rail NOM\n");
+	}
+
+	ret = devm_add_action_or_reset(dev, nss_rail_drop, dev);
+	if (ret)
+		return ret;
+
+	dev_info(dev, "NPU rail at %s, core at %lu Hz\n",
+		 turbo ? "TURBO" : "NOM", core->core_rate);
+
+	return 0;
+}
 
 static int nss_clocks_get(struct nss_core *core)
 {
@@ -1426,13 +1501,13 @@ static int nss_probe(struct platform_device *pdev)
 			return PTR_ERR(core->imem);
 	}
 
-	ret = nss_clocks_get(core);
+	ret = nss_rail_vote(core);
 	if (ret)
 		return ret;
 
-	ret = devm_regulator_get_enable(dev, "npu");
+	ret = nss_clocks_get(core);
 	if (ret)
-		return dev_err_probe(dev, ret, "npu supply\n");
+		return ret;
 
 	ret = nss_log_shadow_init(core);
 	if (ret)
