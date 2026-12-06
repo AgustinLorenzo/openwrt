@@ -1,0 +1,35 @@
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Subject: [PATCH] ath11k: do not restart a device the NSS firmware driver stops
+
+A firmware crash queues the restart work on ab->workqueue. When the NSS
+core is halted shortly after, its stop request queues the NSS reset work
+behind it on the same ordered queue, so the restart runs first: it
+describes the rings again to the halting core and restarts mac80211,
+whose reconfiguration fails with -EAGAIN because the instance is no
+longer started, and only then does the stop power the device down.
+
+nss_stop is set before the stop work is queued. Let a restart that runs
+while it is set return: the stop work powers the device down, and the
+power-up that resumes it brings the firmware up again, whose
+FW_INIT_DONE queues the restart once more.
+
+Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
+---
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -2675,6 +2675,15 @@ static void ath11k_core_restart(struct w
+ 	struct ath11k_base *ab = container_of(work, struct ath11k_base, restart_work);
+ 	int ret;
+ 
++	/* The NSS firmware driver asked for a stop after this recovery was
++	 * queued: its core is halting, so rings described now would go to it
++	 * and mac80211's reconfiguration would fail. The stop work, queued
++	 * behind this one, powers the device down, and the power-up that
++	 * resumes it queues this work again.
++	 */
++	if (READ_ONCE(ab->nss_stop))
++		return;
++
+ 	ret = ath11k_core_reconfigure_on_crash(ab);
+ 	if (ret) {
+ 		ath11k_err(ab, "failed to reconfigure driver on crash recovery\n");
