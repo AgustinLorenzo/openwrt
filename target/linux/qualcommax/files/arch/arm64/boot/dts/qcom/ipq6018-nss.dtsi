@@ -136,6 +136,5 @@
 		qcom,match-enabled;
 		qcom,mirror-enabled;
 		mx-supply = <&nss_dummy_reg>;
-		npu-supply = <&nss_dummy_reg>;
 	};
 };

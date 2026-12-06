@@ -123,7 +123,7 @@
 		qcom,mirror-enabled;
 		qcom,udp-st-enabled;
 		mx-supply = <&nss_dummy_reg>;
-		npu-supply = <&nss_dummy_reg>;
+		power-domains = <&npu_cpr 0>;
 	};
 
 	nss1: nss@40800000 {
@@ -193,6 +193,7 @@
 		qcom,pvxlan-enabled;
 		qcom,clmap-enabled;
 		qcom,rmnet_rx-enabled;
+		power-domains = <&npu_cpr 0>;
 		status = "disabled";
 	};
 };
