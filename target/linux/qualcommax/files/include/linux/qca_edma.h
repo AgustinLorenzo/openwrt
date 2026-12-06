@@ -110,4 +110,10 @@ bool qca_ppe_vp_flow_tso(const struct net_device *dev, const u8 *dest, bool v6,
 			 const void *saddr, const void *daddr, __be16 sport,
 			 __be16 dport);
 
+/* The service code of a frame the host sends out of a named switch port. The
+ * host has already forwarded it, so the switch programs the code to keep it
+ * out of the flow lookup.
+ */
+#define QCA_EDMA_SC_PORT_TX	18
+
 #endif
