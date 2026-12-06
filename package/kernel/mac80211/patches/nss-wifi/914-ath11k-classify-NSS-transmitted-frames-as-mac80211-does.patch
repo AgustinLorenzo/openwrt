@@ -9,7 +9,6 @@ effort. Fill the table with the RFC 8325 mapping that function uses
 while the offload is on. ath11k sets the TID of every frame it transmits
 itself and does not read the table.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/hal_tx.c

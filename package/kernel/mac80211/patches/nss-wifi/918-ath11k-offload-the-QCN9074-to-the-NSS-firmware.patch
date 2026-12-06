@@ -8,7 +8,6 @@ static window map. LMAC rings keep their pointers in memory and are not
 mapped. A BAR above 4 GiB is out of reach of the firmware's 32-bit
 fields and leaves the radio on the host path.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/ahb.c

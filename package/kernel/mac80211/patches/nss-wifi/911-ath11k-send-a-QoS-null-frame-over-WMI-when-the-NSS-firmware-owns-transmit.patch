@@ -10,7 +10,6 @@ reports the ack in a completion event laid out like the management one.
 A QoS null frame now takes the management path while the NSS firmware
 owns transmit.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/mac.c

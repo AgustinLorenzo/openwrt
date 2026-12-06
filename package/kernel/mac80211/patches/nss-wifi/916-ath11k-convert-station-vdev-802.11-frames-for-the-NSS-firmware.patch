@@ -8,7 +8,6 @@ ieee80211_data_to_8023() rejects a ToDS frame for a station. On a
 station vdev every such frame is dropped and the 4-way handshake never
 completes. Pass an access point's interface type for a station vdev.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/mac.c
