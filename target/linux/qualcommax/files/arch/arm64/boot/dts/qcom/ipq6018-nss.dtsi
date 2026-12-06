@@ -1,16 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-/ {
-	nss_dummy_reg: nss-regulator {
-		compatible = "regulator-fixed";
-		regulator-name = "nss-reg";
-		regulator-min-microvolt = <848000>;
-		regulator-max-microvolt = <848000>;
-		regulator-always-on;
-		regulator-boot-on;
-	};
-};
-
 &soc {
 	nss-common {
 		compatible = "qcom,nss-common";
@@ -135,6 +124,5 @@
 		qcom,vxlan-enabled;
 		qcom,match-enabled;
 		qcom,mirror-enabled;
-		mx-supply = <&nss_dummy_reg>;
 	};
 };
