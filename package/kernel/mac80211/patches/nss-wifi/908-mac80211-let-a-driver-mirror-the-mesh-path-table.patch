@@ -12,7 +12,6 @@ in use, a destination it has no path to, an expired path, or a proxy it
 learned. The mesh TTL, path refresh time and forwarding setting are copied
 into the BSS configuration when the mesh starts and when they change.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/include/net/mac80211.h

@@ -10,7 +10,6 @@ offload, set access point and station vdevs to ethernet in both
 directions whatever mac80211 grants; frames mac80211 sends as 802.11
 are already converted before they reach the NSS firmware.
 
-Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/mac.c
