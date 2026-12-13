@@ -25,7 +25,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -11172,6 +11172,47 @@ cfg80211_6ghz_power_type(u8 control, u32
+@@ -11174,6 +11174,47 @@ cfg80211_6ghz_power_type(u8 control, u32
  void cfg80211_links_removed(struct net_device *dev, u16 link_mask);
  
  /**

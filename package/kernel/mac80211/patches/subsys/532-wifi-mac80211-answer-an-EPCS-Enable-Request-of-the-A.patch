@@ -30,7 +30,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -5687,6 +5687,10 @@ struct mgmt_frame_regs {
+@@ -5689,6 +5689,10 @@ struct mgmt_frame_regs {
   * @set_sta_epcs: for an AP MLD, set the EPCS priority access state of an
   *	associated non-AP MLD, see %NL80211_CMD_EPCS_CFG.
   *	(invoked with the wiphy mutex held)
@@ -41,7 +41,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @get_radio_mask: get bitmask of radios in use.
   *	(invoked with the wiphy mutex held)
   * @assoc_ml_reconf: Request a non-AP MLO connection to perform ML
-@@ -6093,6 +6097,8 @@ struct cfg80211_ops {
+@@ -6095,6 +6099,8 @@ struct cfg80211_ops {
  			    bool val);
  	int	(*set_sta_epcs)(struct wiphy *wiphy, struct net_device *dev,
  				struct cfg80211_sta_epcs_params *params);
@@ -161,7 +161,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	wiphy_ext_feature_set(wiphy,
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -4576,6 +4576,78 @@ static u8 ieee80211_mgd_next_dialog_toke
+@@ -4577,6 +4577,78 @@ static u8 ieee80211_mgd_next_dialog_toke
  	return sdata->u.mgd.dialog_token_alloc;
  }
  
@@ -240,7 +240,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static void ieee80211_set_disassoc(struct ieee80211_sub_if_data *sdata,
  				   u16 stype, u16 reason, bool tx,
  				   u8 *frame_buf)
-@@ -4830,6 +4902,7 @@ static void ieee80211_set_disassoc(struc
+@@ -4831,6 +4903,7 @@ static void ieee80211_set_disassoc(struc
  
  	ifmgd->epcs.enabled = false;
  	ifmgd->epcs.dialog_token = 0;
@@ -248,7 +248,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	memset(ifmgd->userspace_selectors, 0,
  	       sizeof(ifmgd->userspace_selectors));
-@@ -9648,6 +9721,7 @@ void ieee80211_sta_setup_sdata(struct ie
+@@ -9652,6 +9725,7 @@ void ieee80211_sta_setup_sdata(struct ie
  	ifmgd->powersave = sdata->wdev.ps;
  	ifmgd->uapsd_queues = sdata->local->hw.uapsd_queues;
  	ifmgd->uapsd_max_sp_len = sdata->local->hw.uapsd_max_sp_len;
@@ -256,7 +256,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	/* Setup TDLS data */
  	spin_lock_init(&ifmgd->teardown_lock);
  	ifmgd->teardown_skb = NULL;
-@@ -10976,6 +11050,7 @@ void ieee80211_mgd_stop(struct ieee80211
+@@ -10980,6 +11054,7 @@ void ieee80211_mgd_stop(struct ieee80211
  	ifmgd->assoc_req_ies = NULL;
  	ifmgd->assoc_req_ies_len = 0;
  	spin_unlock_bh(&ifmgd->teardown_lock);
@@ -264,7 +264,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	timer_delete_sync(&ifmgd->timer);
  }
  
-@@ -11750,13 +11825,38 @@ static bool ieee80211_mgd_epcs_supp(stru
+@@ -11754,13 +11829,38 @@ static bool ieee80211_mgd_epcs_supp(stru
  	return true;
  }
  
@@ -305,7 +305,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	if (!ieee80211_vif_is_mld(&sdata->vif) ||
  	    (enable && !ieee80211_mgd_epcs_supp(sdata)))
  		return -EINVAL;
-@@ -11776,30 +11876,20 @@ int ieee80211_mgd_set_epcs(struct ieee80
+@@ -11780,30 +11880,20 @@ int ieee80211_mgd_set_epcs(struct ieee80
  		ieee80211_epcs_changed(sdata, false);
  	}
  
@@ -342,7 +342,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	}
  
  	ieee80211_tx_skb(sdata, skb);
-@@ -12027,6 +12117,62 @@ static void ieee80211_process_epcs_teard
+@@ -12031,6 +12121,62 @@ static void ieee80211_process_epcs_teard
  	ieee80211_epcs_changed(sdata, false);
  }
  

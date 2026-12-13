@@ -25,7 +25,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 
 --- a/drivers/net/wireless/ath/ath11k/mac.c
 +++ b/drivers/net/wireless/ath/ath11k/mac.c
-@@ -2261,7 +2261,7 @@ static void ath11k_peer_assoc_h_vht(stru
+@@ -2278,7 +2278,7 @@ static void ath11k_peer_assoc_h_vht(stru
  
  	if (arg->peer_phymode == MODE_11AC_VHT160 ||
  	    arg->peer_phymode == MODE_11AC_VHT80_80) {
@@ -34,7 +34,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  		rx_nss = min(arg->peer_nss, tx_nss);
  		arg->peer_bw_rxnss_override = ATH11K_BW_NSS_MAP_ENABLE;
  
-@@ -2571,7 +2571,7 @@ static void ath11k_peer_assoc_h_he(struc
+@@ -2588,7 +2588,7 @@ static void ath11k_peer_assoc_h_he(struc
  
  	if (arg->peer_phymode == MODE_11AX_HE160 ||
  	    arg->peer_phymode == MODE_11AX_HE80_80) {
@@ -43,7 +43,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  		rx_nss = min(arg->peer_nss, tx_nss);
  		arg->peer_bw_rxnss_override = ATH11K_BW_NSS_MAP_ENABLE;
  
-@@ -5923,7 +5923,7 @@ static void ath11k_mac_set_hemcsmap(stru
+@@ -5995,7 +5995,7 @@ static void ath11k_mac_set_hemcsmap(stru
  				    struct ieee80211_sta_he_cap *he_cap,
  				    int band)
  {
@@ -52,7 +52,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	u32 i;
  
  	rxmcs_map = 0;
-@@ -5941,18 +5941,28 @@ static void ath11k_mac_set_hemcsmap(stru
+@@ -6013,18 +6013,28 @@ static void ath11k_mac_set_hemcsmap(stru
  		else
  			rxmcs_map |= IEEE80211_HE_MCS_NOT_SUPPORTED << (i * 2);
  	}

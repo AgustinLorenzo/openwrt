@@ -23,7 +23,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -4242,6 +4242,43 @@ struct cfg80211_tclas {
+@@ -4244,6 +4244,43 @@ struct cfg80211_tclas {
  };
  
  /**

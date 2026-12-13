@@ -60,9 +60,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
 -};
 -
 -static bool ath11k_regdom_changes(struct ath11k *ar, char *alpha2)
-+static enum ath11k_dfs_region
-+ath11k_map_cfg80211_dfs_region(enum nl80211_dfs_regions dfs_region)
- {
+-{
 -	const struct ieee80211_regdomain *regd;
 -
 -	guard(rcu)();
@@ -76,6 +74,9 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
 -		return true;
 -
 -	return memcmp(regd->alpha2, alpha2, 2) != 0;
++static enum ath11k_dfs_region
++ath11k_map_cfg80211_dfs_region(enum nl80211_dfs_regions dfs_region)
++{
 +	switch (dfs_region) {
 +	case NL80211_DFS_FCC:
 +		return ATH11K_DFS_REG_FCC;
@@ -89,7 +90,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  }
  
  static void
-@@ -55,66 +36,60 @@ ath11k_reg_notifier(struct wiphy *wiphy, struct regulatory_request *request)
+@@ -55,66 +36,60 @@ ath11k_reg_notifier(struct wiphy *wiphy,
  	int ret;
  
  	ath11k_dbg(ar->ab, ATH11K_DBG_REG,
@@ -204,7 +205,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  }
  
  int ath11k_reg_update_chan_list(struct ath11k *ar, bool wait)
-@@ -223,79 +198,18 @@ int ath11k_reg_update_chan_list(struct ath11k *ar, bool wait)
+@@ -223,79 +198,18 @@ int ath11k_reg_update_chan_list(struct a
  	return ret;
  }
  
@@ -293,7 +294,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  }
  
  static enum nl80211_dfs_regions
-@@ -813,7 +727,6 @@ int ath11k_reg_handle_chan_list(struct ath11k_base *ab,
+@@ -813,7 +727,6 @@ int ath11k_reg_handle_chan_list(struct a
  		 */
  		ab->default_regd[pdev_idx] = regd;
  	}
@@ -301,7 +302,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  	spin_unlock_bh(&ab->base_lock);
  
  	return 0;
-@@ -853,8 +766,10 @@ void ath11k_regd_update_work(struct work_struct *work)
+@@ -853,8 +766,10 @@ void ath11k_regd_update_work(struct work
  
  void ath11k_reg_init(struct ath11k *ar)
  {

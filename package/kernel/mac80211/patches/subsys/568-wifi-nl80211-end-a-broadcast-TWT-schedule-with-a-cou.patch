@@ -42,7 +42,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1447,6 +1447,31 @@ struct cfg80211_mbssid_crit_update {
+@@ -1449,6 +1449,31 @@ struct cfg80211_mbssid_crit_update {
  	} entry[] __counted_by(cnt);
  };
  
@@ -74,7 +74,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  /**
   * struct cfg80211_beacon_data - beacon data
   * @link_id: the link ID for the AP MLD link sending this beacon
-@@ -1496,6 +1521,8 @@ struct cfg80211_mbssid_crit_update {
+@@ -1498,6 +1523,8 @@ struct cfg80211_mbssid_crit_update {
   *	%NL80211_ATTR_CNTDWN_OFFS_STA_PROF
   * @mbssid_crit_update: critical updates of the nontransmitted BSSIDs in
   *	@mbssid_ies, or %NULL
@@ -83,7 +83,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_beacon_data {
  	unsigned int link_id;
-@@ -1535,6 +1562,7 @@ struct cfg80211_beacon_data {
+@@ -1537,6 +1564,7 @@ struct cfg80211_beacon_data {
  				[CFG80211_MAX_STA_PROF_CNTDWN];
  
  	struct cfg80211_mbssid_crit_update *mbssid_crit_update;
@@ -91,7 +91,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  };
  
  struct mac_address {
-@@ -1958,7 +1986,9 @@ struct cfg80211_adv_ttlm_event {
+@@ -1960,7 +1988,9 @@ struct cfg80211_adv_ttlm_event {
   * @recommendation: Broadcast TWT Recommendation, 0 to 4; 1 and 2 only with
   *	@trigger; 4 makes the schedule a restricted TWT schedule (IEEE Std
   *	802.11be-2024)
@@ -102,7 +102,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @dl_tids: TIDs of a restricted TWT schedule that the AP accepts as
   *	latency sensitive traffic in the downlink, 0 for another schedule
   * @ul_tids: as @dl_tids, for the uplink
-@@ -5715,8 +5745,11 @@ struct mgmt_frame_regs {
+@@ -5717,8 +5747,11 @@ struct mgmt_frame_regs {
   *	The schedule ends when the link stops: the driver removes it in
   *	@stop_ap, since cfg80211 does not call @del_btwt then.
   *	(invoked with the wiphy mutex held)
@@ -116,7 +116,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   *	(invoked with the wiphy mutex held)
   * @adv_ttlm_request: advertise a TID-to-link mapping of an AP MLD, see
   *	%NL80211_CMD_ADV_TTLM_REQUEST. cfg80211 calls it only while no mapping
-@@ -11374,6 +11407,20 @@ void cfg80211_btwt_members(struct net_de
+@@ -11376,6 +11409,20 @@ void cfg80211_btwt_members(struct net_de
  			   u8 id, u32 members);
  
  /**

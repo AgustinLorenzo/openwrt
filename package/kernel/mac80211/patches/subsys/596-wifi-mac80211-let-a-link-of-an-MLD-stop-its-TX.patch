@@ -234,7 +234,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  			ieee80211_free_txskb(&local->hw, skb);
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -1893,6 +1893,10 @@ static void ieee80211_reconfig_ap_links(
+@@ -1894,6 +1894,10 @@ static void ieee80211_reconfig_ap_links(
  		if (rcu_access_pointer(link->u.ap.beacon))
  			drv_start_ap(local, sdata, link->conf);
  
@@ -245,7 +245,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		if (!link->conf->enable_beacon)
  			continue;
  
-@@ -2236,6 +2240,10 @@ int ieee80211_reconfig(struct ieee80211_
+@@ -2237,6 +2241,10 @@ int ieee80211_reconfig(struct ieee80211_
  				if (rcu_access_pointer(sdata->deflink.u.ap.beacon))
  					drv_start_ap(local, sdata,
  						     sdata->deflink.conf);

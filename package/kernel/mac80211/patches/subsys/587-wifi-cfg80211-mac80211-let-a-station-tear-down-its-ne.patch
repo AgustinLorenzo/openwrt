@@ -19,7 +19,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -5756,7 +5756,8 @@ struct mgmt_frame_regs {
+@@ -5758,7 +5758,8 @@ struct mgmt_frame_regs {
   * @del_link_station: Remove a link of a station.
   *
   * @set_hw_timestamp: Enable/disable HW timestamping of TM/FTM frames.
@@ -66,7 +66,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  void ieee80211_check_wbrf_support(struct ieee80211_local *local);
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -8882,6 +8882,23 @@ int ieee80211_req_neg_ttlm(struct ieee80
+@@ -8886,6 +8886,23 @@ int ieee80211_req_neg_ttlm(struct ieee80
  	return 0;
  }
  

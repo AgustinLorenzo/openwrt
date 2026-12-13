@@ -42,7 +42,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	old_active = sdata->vif.active_links;
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -3050,6 +3050,53 @@ static void ieee80211_csa_switch_work(st
+@@ -3051,6 +3051,53 @@ static void ieee80211_csa_switch_work(st
  	ieee80211_sta_reset_conn_monitor(sdata);
  }
  
@@ -96,7 +96,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static void ieee80211_chswitch_post_beacon(struct ieee80211_link_data *link)
  {
  	struct ieee80211_sub_if_data *sdata = link->sdata;
-@@ -3062,12 +3109,10 @@ static void ieee80211_chswitch_post_beac
+@@ -3063,12 +3110,10 @@ static void ieee80211_chswitch_post_beac
  
  	WARN_ON(!link->conf->csa_active);
  
@@ -110,7 +110,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	ret = drv_post_channel_switch(link);
  	if (ret) {
-@@ -3145,10 +3190,8 @@ ieee80211_sta_abort_chanswitch(struct ie
+@@ -3146,10 +3191,8 @@ ieee80211_sta_abort_chanswitch(struct ie
  	if (rcu_access_pointer(link->conf->chanctx_conf))
  		ieee80211_link_unreserve_chanctx(link);
  
@@ -122,7 +122,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	drv_abort_channel_switch(link);
  }
-@@ -3400,10 +3443,8 @@ ieee80211_sta_process_chanswitch(struct
+@@ -3401,10 +3444,8 @@ ieee80211_sta_process_chanswitch(struct
  		 * possible, but also don't trust the public action frame much,
  		 * as it can't be protected.
  		 */
@@ -135,7 +135,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		return;
  	}
  
-@@ -3513,7 +3554,9 @@ ieee80211_sta_process_chanswitch(struct
+@@ -3514,7 +3555,9 @@ ieee80211_sta_process_chanswitch(struct
  	link->u.mgd.beacon_crc_valid = false;
  	link->u.mgd.csa.blocked_tx = csa_ie.mode;
  
@@ -148,7 +148,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	cfg80211_ch_switch_started_notify(sdata->dev, &csa_ie.chanreq.oper,
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -2196,6 +2196,8 @@ int ieee80211_reconfig(struct ieee80211_
+@@ -2197,6 +2197,8 @@ int ieee80211_reconfig(struct ieee80211_
  			} else if (!WARN_ON(!link)) {
  				if (link->conf->npca.enabled)
  					changed |= BSS_CHANGED_NPCA;

@@ -39,7 +39,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  #define IEEE80211_TWT_BCAST_INFO_ID			GENMASK(7, 3)
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1955,9 +1955,13 @@ struct cfg80211_adv_ttlm_event {
+@@ -1957,9 +1957,13 @@ struct cfg80211_adv_ttlm_event {
   *	@mantissa * 2^@exp, a multiple of 1024
   * @trigger: the service periods hold Trigger frames
   * @unannounced: the service periods are unannounced
@@ -55,7 +55,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_broadcast_twt_settings {
  	u8 id;
-@@ -1968,6 +1972,8 @@ struct cfg80211_broadcast_twt_settings {
+@@ -1970,6 +1974,8 @@ struct cfg80211_broadcast_twt_settings {
  	bool unannounced;
  	u8 recommendation;
  	u8 persistence;
@@ -64,7 +64,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  };
  
  /**
-@@ -5704,6 +5710,8 @@ struct mgmt_frame_regs {
+@@ -5706,6 +5712,8 @@ struct mgmt_frame_regs {
   *	(invoked with the wiphy mutex held)
   * @add_btwt: add a broadcast TWT schedule to an AP link, see
   *	%NL80211_CMD_ADD_BROADCAST_TWT. cfg80211 checks that the link beacons.
@@ -73,7 +73,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   *	The schedule ends when the link stops: the driver removes it in
   *	@stop_ap, since cfg80211 does not call @del_btwt then.
   *	(invoked with the wiphy mutex held)
-@@ -6131,7 +6139,8 @@ struct cfg80211_ops {
+@@ -6133,7 +6141,8 @@ struct cfg80211_ops {
  				struct cfg80211_ttlm_params *params);
  	int	(*add_btwt)(struct wiphy *wiphy, struct net_device *dev,
  			    unsigned int link_id,
@@ -83,7 +83,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	int	(*del_btwt)(struct wiphy *wiphy, struct net_device *dev,
  			    unsigned int link_id, u8 id);
  	int	(*adv_ttlm_request)(struct wiphy *wiphy, struct net_device *dev,
-@@ -11335,6 +11344,36 @@ void cfg80211_ap_removal_timer_started(s
+@@ -11337,6 +11346,36 @@ void cfg80211_ap_removal_timer_started(s
  				       gfp_t gfp);
  
  /**

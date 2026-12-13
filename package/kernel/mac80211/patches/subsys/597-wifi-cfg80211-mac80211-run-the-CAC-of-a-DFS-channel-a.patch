@@ -40,7 +40,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -7795,6 +7795,8 @@ enum ieee80211_ap_reg_power {
+@@ -7797,6 +7797,8 @@ enum ieee80211_ap_reg_power {
   *	@ap and @client for each link
   * @links.cac_started: true if DFS channel availability check has been
   *	started
@@ -49,7 +49,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @links.cac_start_time: timestamp (jiffies) when the dfs state was
   *	entered.
   * @links.cac_time_ms: CAC time in ms
-@@ -7916,6 +7918,7 @@ struct wireless_dev {
+@@ -7918,6 +7920,7 @@ struct wireless_dev {
  		};
  
  		bool cac_started;
@@ -57,7 +57,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		unsigned long cac_start_time;
  		unsigned int cac_time_ms;
  	} links[IEEE80211_MLD_MAX_NUM_LINKS];
-@@ -10409,6 +10412,24 @@ void cfg80211_cac_event(struct net_devic
+@@ -10411,6 +10414,24 @@ void cfg80211_cac_event(struct net_devic
  			unsigned int link_id);
  
  /**
@@ -440,7 +440,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -4035,12 +4035,17 @@ void ieee80211_dfs_cac_timer_work(struct
+@@ -4036,12 +4036,17 @@ void ieee80211_dfs_cac_timer_work(struct
  
  	lockdep_assert_wiphy(sdata->local->hw.wiphy);
  
@@ -465,7 +465,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static bool
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -3733,6 +3733,11 @@ void ieee80211_dfs_cac_cancel(struct iee
+@@ -3734,6 +3734,11 @@ void ieee80211_dfs_cac_cancel(struct iee
  			if (ctx && &ctx->conf != chanctx_conf)
  				continue;
  

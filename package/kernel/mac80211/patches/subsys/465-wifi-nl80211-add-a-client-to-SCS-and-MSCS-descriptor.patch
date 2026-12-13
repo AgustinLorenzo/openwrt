@@ -34,7 +34,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -4289,6 +4289,10 @@ bool cfg80211_flow_key_build(const struc
+@@ -4291,6 +4291,10 @@ bool cfg80211_flow_key_build(const struc
   * @id: SCSID, 1 to 255
   * @up: user priority to assign to a matching MSDU
   * @qos_char_len: length of @qos_char
@@ -45,7 +45,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @n_tclas: number of entries in @tclas
   * @tclas: the classifier
   */
-@@ -4299,6 +4303,7 @@ struct cfg80211_scs_desc {
+@@ -4301,6 +4305,7 @@ struct cfg80211_scs_desc {
  	u8 id;
  	u8 up;
  	u16 qos_char_len;
@@ -53,7 +53,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	u8 n_tclas;
  	struct cfg80211_tclas tclas[] __counted_by(n_tclas);
  };
-@@ -4311,6 +4316,11 @@ struct cfg80211_scs_desc {
+@@ -4313,6 +4318,11 @@ struct cfg80211_scs_desc {
   * @up_limit: ceiling for the assigned user priority, 0 to 7
   * @stream_timeout: minimum lifetime of a learned value, in TUs
   * @fields: classifier parameters, a bitmap of &enum cfg80211_flow_field
@@ -65,7 +65,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_mscs_desc {
  	enum nl80211_scs_req_type req_type;
-@@ -4318,6 +4328,8 @@ struct cfg80211_mscs_desc {
+@@ -4320,6 +4330,8 @@ struct cfg80211_mscs_desc {
  	u8 up_limit;
  	u32 stream_timeout;
  	u32 fields;
@@ -74,7 +74,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  };
  
  /**
-@@ -5432,7 +5444,9 @@ struct mgmt_frame_regs {
+@@ -5434,7 +5446,9 @@ struct mgmt_frame_regs {
   *	SCSID in force. cfg80211 answers an accepted removal with
   *	%WLAN_STATUS_TCLAS_PROCESSING_TERMINATED. A negative return fails
   *	the request as a whole.

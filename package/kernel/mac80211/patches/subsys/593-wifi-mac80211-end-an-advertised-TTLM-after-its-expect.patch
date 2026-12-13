@@ -37,7 +37,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	bool held; /* the switch waits for the authorization of the AP */
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -7042,6 +7042,7 @@ ieee80211_parse_adv_t2l(struct ieee80211
+@@ -7046,6 +7046,7 @@ ieee80211_parse_adv_t2l(struct ieee80211
  
  	if (control & IEEE80211_TTLM_CONTROL_EXPECTED_DUR_PRESENT) {
  		ttlm_info->duration = pos[0] | pos[1] << 8 | pos[2] << 16;
@@ -45,7 +45,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		pos += 3;
  	}
  
-@@ -7088,6 +7089,33 @@ ieee80211_parse_adv_t2l(struct ieee80211
+@@ -7092,6 +7093,33 @@ ieee80211_parse_adv_t2l(struct ieee80211
  	return 0;
  }
  
@@ -79,7 +79,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static bool ieee80211_adv_ttlm_established(struct cfg80211_bss *cbss)
  {
  	const struct cfg80211_bss_ies *ies;
-@@ -7155,6 +7183,8 @@ static bool ieee80211_assoc_adv_ttlm(str
+@@ -7159,6 +7187,8 @@ static bool ieee80211_assoc_adv_ttlm(str
  		return false;
  	}
  
@@ -88,7 +88,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	/*
  	 * The association link must stay active until the association is
  	 * complete, so a mapping that disables it is a pending switch.
-@@ -7336,9 +7366,13 @@ static bool ieee80211_assoc_success(stru
+@@ -7340,9 +7370,13 @@ static bool ieee80211_assoc_success(stru
  
  	ieee80211_set_associated(sdata, assoc_data, changed);
  
@@ -105,7 +105,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	/*
  	 * If we're using 4-addr mode, let the AP know that we're
-@@ -8005,6 +8039,25 @@ out:
+@@ -8009,6 +8043,25 @@ out:
  	return ret;
  }
  
@@ -131,7 +131,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static void ieee80211_tid_to_link_map_work(struct wiphy *wiphy,
  					   struct wiphy_work *work)
  {
-@@ -8014,6 +8067,12 @@ static void ieee80211_tid_to_link_map_wo
+@@ -8018,6 +8071,12 @@ static void ieee80211_tid_to_link_map_wo
  			     u.mgd.ttlm_work.work);
  	struct sta_info *sta;
  
@@ -144,7 +144,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	/*
  	 * Before RSNA, the 4-way handshake uses the association link
  	 * (802.11be-2024 12.7.6.1), so do not leave it until authorized.
-@@ -8037,6 +8096,7 @@ static void ieee80211_tid_to_link_map_wo
+@@ -8041,6 +8100,7 @@ static void ieee80211_tid_to_link_map_wo
  
  	sdata->u.mgd.ttlm_info.active = true;
  	sdata->u.mgd.ttlm_info.switch_time = 0;
@@ -152,7 +152,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  }
  
  void ieee80211_mgd_sta_authorized(struct sta_info *sta)
-@@ -8058,47 +8118,24 @@ ieee80211_adv_ttlm_known(struct ieee8021
+@@ -8062,47 +8122,24 @@ ieee80211_adv_ttlm_known(struct ieee8021
  {
  	const struct ieee80211_adv_ttlm_info *cur = &sdata->u.mgd.ttlm_info;
  
@@ -206,7 +206,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		return true;
  	}
  
-@@ -8115,16 +8152,34 @@ static bool ieee80211_process_adv_ttlm(s
+@@ -8119,16 +8156,34 @@ static bool ieee80211_process_adv_ttlm(s
  		}
  
  		/*
@@ -246,7 +246,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  			wiphy_hrtimer_work_queue(sdata->local->hw.wiphy,
  						 &sdata->u.mgd.ttlm_work,
  						 us_to_ktime(0));
-@@ -8136,10 +8191,6 @@ static bool ieee80211_process_adv_ttlm(s
+@@ -8140,10 +8195,6 @@ static bool ieee80211_process_adv_ttlm(s
  			u64 delay_usec;
  			u64 mask;
  
@@ -257,7 +257,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  			if (ieee80211_adv_ttlm_known(sdata, &ttlm_info))
  				return true;
  
-@@ -8162,6 +8213,21 @@ static bool ieee80211_process_adv_ttlm(s
+@@ -8166,6 +8217,21 @@ static bool ieee80211_process_adv_ttlm(s
  			if (delay > IEEE80211_ADV_TTLM_ST_UNDERFLOW)
  				return true;
  
@@ -279,7 +279,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  			delay_usec = ieee80211_tu_to_usec(delay);
  
  			/* Link switching can take time, so schedule it
-@@ -8173,7 +8239,7 @@ static bool ieee80211_process_adv_ttlm(s
+@@ -8177,7 +8243,7 @@ static bool ieee80211_process_adv_ttlm(s
  			else
  				delay_usec = 0;
  

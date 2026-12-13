@@ -28,7 +28,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
 
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -362,11 +362,13 @@
+@@ -362,11 +362,13 @@ struct ieee80211_sta_ht_cap {
   * to describe 802.11ac VHT capabilities for an STA.
   *
   * @vht_supported: is VHT supported by the STA
@@ -44,7 +44,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  };
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -339,7 +339,8 @@
+@@ -339,7 +339,8 @@ ieee80211_determine_ap_chan(struct ieee8
  		if (sband->band == NL80211_BAND_5GHZ)
  			return IEEE80211_CONN_MODE_HT;
  		no_vht = true;
@@ -54,7 +54,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  		no_vht = true;
  	} else if (!ieee80211_chandef_vht_oper(&sdata->local->hw,
  					       data->vht_cap_info,
-@@ -6562,6 +6563,9 @@
+@@ -6572,6 +6573,9 @@ ieee80211_determine_our_sta_mode(struct
  	if (sband->band != NL80211_BAND_2GHZ) {
  		conn->mode = IEEE80211_CONN_MODE_VHT;
  		conn->bw_limit = IEEE80211_CONN_BW_LIMIT_160;
@@ -66,7 +66,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  	if (is_5ghz &&
 --- a/net/mac80211/sta_info.c
 +++ b/net/mac80211/sta_info.c
-@@ -3649,7 +3649,10 @@
+@@ -3649,7 +3649,10 @@ ieee80211_sta_bw_capability(struct link_
  		return IEEE80211_STA_RX_BW_20;
  	}
  
@@ -80,7 +80,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  				IEEE80211_STA_RX_BW_20;
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -1386,7 +1386,8 @@
+@@ -1386,7 +1386,8 @@ static int ieee80211_put_preq_ies_band(s
  		break;
  	}
  
@@ -92,7 +92,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  		if (skb_tailroom(skb) < 2 + sizeof(struct ieee80211_vht_cap))
 --- a/net/mac80211/vht.c
 +++ b/net/mac80211/vht.c
-@@ -124,6 +124,7 @@
+@@ -124,6 +124,7 @@ ieee80211_vht_cap_ie_to_sta_vht_cap(stru
  	struct ieee80211_sta_vht_cap own_cap;
  	u32 cap_info, i;
  	u32 mpdu_len;
@@ -100,7 +100,7 @@ Signed-off-by: Shine- GH <4c.fce2@proton.me>
  
  	memset(vht_cap, 0, sizeof(*vht_cap));
  
-@@ -139,18 +140,20 @@
+@@ -139,18 +140,20 @@ ieee80211_vht_cap_ie_to_sta_vht_cap(stru
  
  	if (sband) {
  		/* Allow VHT if at least one channel on the sband supports 80 MHz */

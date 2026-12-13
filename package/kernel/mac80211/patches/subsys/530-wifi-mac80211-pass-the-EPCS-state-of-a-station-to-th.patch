@@ -363,7 +363,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		     struct ieee80211_sub_if_data *sdata,
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -1746,6 +1746,7 @@ static void ieee80211_reconfig_stations(
+@@ -1747,6 +1747,7 @@ static void ieee80211_reconfig_stations(
  					      state + 1));
  
  		ieee80211_sta_scs_reconfig(sta);
