@@ -118,7 +118,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  #endif	/* __ASM_LSE_H */
 --- a/arch/arm64/kernel/cpufeature.c
 +++ b/arch/arm64/kernel/cpufeature.c
-@@ -2611,6 +2611,7 @@ static const struct arm64_cpu_capabiliti
+@@ -2608,6 +2608,7 @@ static const struct arm64_cpu_capabiliti
  		ARM64_CPUID_FIELDS(ID_AA64MMFR1_EL1, PAN, PAN3)
  	},
  #endif /* CONFIG_ARM64_EPAN */
@@ -126,7 +126,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	{
  		.desc = "LSE atomic instructions",
  		.capability = ARM64_HAS_LSE_ATOMICS,
-@@ -2618,6 +2619,7 @@ static const struct arm64_cpu_capabiliti
+@@ -2615,6 +2616,7 @@ static const struct arm64_cpu_capabiliti
  		.matches = has_cpuid_feature,
  		ARM64_CPUID_FIELDS(ID_AA64ISAR0_EL1, ATOMIC, IMP)
  	},
@@ -177,7 +177,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  				 enum aarch64_insn_register src,
 --- a/arch/arm64/net/bpf_jit_comp.c
 +++ b/arch/arm64/net/bpf_jit_comp.c
-@@ -790,6 +790,7 @@ static int emit_atomic_ld_st(const struc
+@@ -797,6 +797,7 @@ static int emit_atomic_ld_st(const struc
  	return 0;
  }
  
@@ -185,7 +185,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  static int emit_lse_atomic(const struct bpf_insn *insn, struct jit_ctx *ctx)
  {
  	const u8 code = insn->code;
-@@ -856,6 +857,12 @@ static int emit_lse_atomic(const struct
+@@ -863,6 +864,12 @@ static int emit_lse_atomic(const struct
  
  	return 0;
  }

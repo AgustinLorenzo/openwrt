@@ -12,7 +12,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 
 --- a/arch/arm64/boot/dts/qcom/ipq8074.dtsi
 +++ b/arch/arm64/boot/dts/qcom/ipq8074.dtsi
-@@ -249,6 +249,14 @@
+@@ -275,6 +275,14 @@
  			no-map;
  			reg = <0x0 0x51000000 0x0 0x100000>;
  		};
