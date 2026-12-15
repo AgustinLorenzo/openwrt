@@ -42,7 +42,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -4449,10 +4449,6 @@ static void ieee80211_set_associated(str
+@@ -4450,10 +4450,6 @@ static void ieee80211_set_associated(str
  		    assoc_data->link[link_id].status != WLAN_STATUS_SUCCESS)
  			continue;
  
@@ -53,7 +53,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		link = sdata_dereference(sdata->link[link_id], sdata);
  		if (WARN_ON(!link))
  			return;
-@@ -6994,6 +6990,53 @@ ieee80211_parse_adv_t2l(struct ieee80211
+@@ -6998,6 +6994,53 @@ ieee80211_parse_adv_t2l(struct ieee80211
  	return 0;
  }
  
@@ -107,7 +107,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static bool ieee80211_assoc_success(struct ieee80211_sub_if_data *sdata,
  				    struct ieee80211_mgmt *mgmt,
  				    struct ieee802_11_elems *elems,
-@@ -7039,32 +7082,9 @@ static bool ieee80211_assoc_success(stru
+@@ -7043,32 +7086,9 @@ static bool ieee80211_assoc_success(stru
  			}
  		}
  
@@ -142,7 +142,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  		ieee80211_vif_set_links(sdata, valid_links, dormant_links);
  	}
-@@ -7150,6 +7170,7 @@ static bool ieee80211_assoc_success(stru
+@@ -7154,6 +7174,7 @@ static bool ieee80211_assoc_success(stru
  	}
  
  	/* links might have changed due to rejected ones, set them again */
@@ -150,7 +150,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	ieee80211_vif_set_links(sdata, valid_links, dormant_links);
  
  	rate_control_rate_init_all_links(sta);
-@@ -7183,6 +7204,10 @@ static bool ieee80211_assoc_success(stru
+@@ -7187,6 +7208,10 @@ static bool ieee80211_assoc_success(stru
  
  	ieee80211_set_associated(sdata, assoc_data, changed);
  

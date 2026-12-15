@@ -34,7 +34,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1424,6 +1424,9 @@ struct cfg80211_rnr_elems {
+@@ -1426,6 +1426,9 @@ struct cfg80211_rnr_elems {
  	} elem[] __counted_by(cnt);
  };
  
@@ -44,7 +44,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  /**
   * struct cfg80211_beacon_data - beacon data
   * @link_id: the link ID for the AP MLD link sending this beacon
-@@ -1466,6 +1469,11 @@ struct cfg80211_rnr_elems {
+@@ -1468,6 +1471,11 @@ struct cfg80211_rnr_elems {
   * @crit_update_id: ID of the critical update to which the Critical Update
   *	flag in @head belongs, 0 if none is given, see
   *	%NL80211_ATTR_CRIT_UPDATE_ID
@@ -56,7 +56,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_beacon_data {
  	unsigned int link_id;
-@@ -1499,6 +1507,10 @@ struct cfg80211_beacon_data {
+@@ -1501,6 +1509,10 @@ struct cfg80211_beacon_data {
  	const struct ieee80211_uhr_operation *uhr_oper;
  
  	u32 crit_update_id;
@@ -67,7 +67,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  };
  
  struct mac_address {
-@@ -4044,6 +4056,11 @@ struct cfg80211_update_ft_ies_params {
+@@ -4046,6 +4058,11 @@ struct cfg80211_update_ft_ies_params {
   *	that the link ID isn't validated (much), it's in range but the
   *	link might not exist (or be used by the receiver STA)
   * @no_sta: set if the frame should not be transmitted using an existing STA
@@ -79,7 +79,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_mgmt_tx_params {
  	struct ieee80211_channel *chan;
-@@ -4057,6 +4074,9 @@ struct cfg80211_mgmt_tx_params {
+@@ -4059,6 +4076,9 @@ struct cfg80211_mgmt_tx_params {
  	const u16 *csa_offsets;
  	int link_id;
  	bool no_sta;

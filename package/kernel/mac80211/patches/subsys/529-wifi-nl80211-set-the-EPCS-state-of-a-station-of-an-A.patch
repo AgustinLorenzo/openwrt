@@ -21,7 +21,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -2937,6 +2937,25 @@ struct ieee80211_txq_params {
+@@ -2939,6 +2939,25 @@ struct ieee80211_txq_params {
  };
  
  /**
@@ -47,7 +47,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * DOC: Scanning and BSS list handling
   *
   * The scanning process itself is fairly simple, but cfg80211 offers quite
-@@ -5665,6 +5684,9 @@ struct mgmt_frame_regs {
+@@ -5667,6 +5686,9 @@ struct mgmt_frame_regs {
   *	request. The driver ignores the cookie of a mapping that ended already.
   *	(invoked with the wiphy mutex held)
   * @set_epcs: Enable/Disable EPCS for station mode.
@@ -57,7 +57,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @get_radio_mask: get bitmask of radios in use.
   *	(invoked with the wiphy mutex held)
   * @assoc_ml_reconf: Request a non-AP MLO connection to perform ML
-@@ -6069,6 +6091,8 @@ struct cfg80211_ops {
+@@ -6071,6 +6093,8 @@ struct cfg80211_ops {
  				   struct cfg80211_ml_reconf_req *req);
  	int	(*set_epcs)(struct wiphy *wiphy, struct net_device *dev,
  			    bool val);

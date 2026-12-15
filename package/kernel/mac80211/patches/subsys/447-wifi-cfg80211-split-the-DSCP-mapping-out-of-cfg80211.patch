@@ -18,7 +18,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -8097,13 +8097,42 @@ bool ieee80211_get_8023_tunnel_proto(con
+@@ -8099,13 +8099,42 @@ bool ieee80211_get_8023_tunnel_proto(con
  int ieee80211_strip_8023_mesh_hdr(struct sk_buff *skb);
  
  /**

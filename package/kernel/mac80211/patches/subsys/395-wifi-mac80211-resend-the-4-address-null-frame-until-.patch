@@ -54,7 +54,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  #define IEEE80211_ADV_TTLM_SAFETY_BUFFER_MS (100 * USEC_PER_MSEC)
  #define IEEE80211_ADV_TTLM_ST_UNDERFLOW 0xff00
-@@ -2842,15 +2843,20 @@ void ieee80211_send_nullfunc(struct ieee
+@@ -2843,15 +2844,20 @@ void ieee80211_send_nullfunc(struct ieee
  	ieee80211_tx_skb(sdata, skb);
  }
  
@@ -79,7 +79,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	skb = dev_alloc_skb(local->hw.extra_tx_headroom + 30);
  	if (!skb)
-@@ -2867,11 +2873,42 @@ void ieee80211_send_4addr_nullfunc(struc
+@@ -2868,11 +2874,42 @@ void ieee80211_send_4addr_nullfunc(struc
  	memcpy(nullfunc->addr3, sdata->vif.cfg.ap_addr, ETH_ALEN);
  	memcpy(nullfunc->addr4, sdata->vif.addr, ETH_ALEN);
  
@@ -124,7 +124,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  /* spectrum management related things */
  static void ieee80211_csa_switch_work(struct wiphy *wiphy,
  				      struct wiphy_work *work)
-@@ -4754,6 +4791,9 @@ static void ieee80211_set_disassoc(struc
+@@ -4755,6 +4792,9 @@ static void ieee80211_set_disassoc(struc
  	wiphy_work_cancel(sdata->local->hw.wiphy,
  			  &ifmgd->teardown_ttlm_work);
  
@@ -134,7 +134,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	/* if disconnection happens in the middle of the ML reconfiguration
  	 * flow, cfg80211 must called to release the BSS references obtained
  	 * when the flow started.
-@@ -9483,6 +9523,8 @@ void ieee80211_sta_setup_sdata(struct ie
+@@ -9487,6 +9527,8 @@ void ieee80211_sta_setup_sdata(struct ie
  			ieee80211_teardown_ttlm_work);
  	wiphy_hrtimer_work_init(&ifmgd->uhr_omp.status_work,
  				ieee80211_uhr_omp_req_status_wk);
@@ -143,7 +143,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	ifmgd->flags = 0;
  	ifmgd->powersave = sdata->wdev.ps;
-@@ -10799,6 +10841,8 @@ void ieee80211_mgd_stop(struct ieee80211
+@@ -10803,6 +10845,8 @@ void ieee80211_mgd_stop(struct ieee80211
  				  &ifmgd->tdls_peer_del_work);
  	wiphy_hrtimer_work_cancel(sdata->local->hw.wiphy,
  				  &ifmgd->uhr_omp.status_work);

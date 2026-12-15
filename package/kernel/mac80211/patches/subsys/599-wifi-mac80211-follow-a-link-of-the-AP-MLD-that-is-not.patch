@@ -126,7 +126,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  ieee80211_link_change_chanreq(struct ieee80211_link_data *link,
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -2910,6 +2910,51 @@ void ieee80211_send_4addr_nullfunc(struc
+@@ -2911,6 +2911,51 @@ void ieee80211_send_4addr_nullfunc(struc
  }
  
  /* spectrum management related things */
@@ -178,7 +178,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static bool ieee80211_sta_csa_block_link(struct ieee80211_link_data *link)
  {
  	struct ieee80211_sub_if_data *sdata = link->sdata;
-@@ -2922,6 +2967,7 @@ static bool ieee80211_sta_csa_block_link
+@@ -2923,6 +2968,7 @@ static bool ieee80211_sta_csa_block_link
  
  	for_each_link_data(sdata, other) {
  		if (other != link && !other->conf->csa_active &&
@@ -186,7 +186,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		    ieee80211_vif_link_active(&sdata->vif, other->link_id))
  			return true;
  	}
-@@ -2929,6 +2975,48 @@ static bool ieee80211_sta_csa_block_link
+@@ -2930,6 +2976,48 @@ static bool ieee80211_sta_csa_block_link
  	return false;
  }
  
@@ -235,7 +235,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static void ieee80211_csa_switch_work(struct wiphy *wiphy,
  				      struct wiphy_work *work)
  {
-@@ -3007,24 +3095,26 @@ static void ieee80211_csa_switch_work(st
+@@ -3008,24 +3096,26 @@ static void ieee80211_csa_switch_work(st
  		ret = ieee80211_link_use_reserved_context(link);
  		if (ret) {
  			link_info(link,
@@ -268,7 +268,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	/*
  	 * The next beacon really should always be different, so this should
-@@ -3070,21 +3160,19 @@ static void ieee80211_csa_switch_work(st
+@@ -3071,21 +3161,19 @@ static void ieee80211_csa_switch_work(st
  }
  
  /*
@@ -297,7 +297,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  			continue;
  
  		if (ieee80211_sta_csa_block_link(other))
-@@ -3093,10 +3181,19 @@ static void ieee80211_sta_csa_unblock(st
+@@ -3094,10 +3182,19 @@ static void ieee80211_sta_csa_unblock(st
  			vif_blocked = true;
  	}
  
@@ -318,7 +318,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static void ieee80211_chswitch_post_beacon(struct ieee80211_link_data *link)
  {
  	struct ieee80211_sub_if_data *sdata = link->sdata;
-@@ -3177,7 +3274,8 @@ void ieee80211_chswitch_done(struct ieee
+@@ -3178,7 +3275,8 @@ void ieee80211_chswitch_done(struct ieee
  EXPORT_SYMBOL(ieee80211_chswitch_done);
  
  static void
@@ -328,7 +328,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  {
  	struct ieee80211_sub_if_data *sdata = link->sdata;
  	struct ieee80211_local *local = sdata->local;
-@@ -3187,11 +3285,12 @@ ieee80211_sta_abort_chanswitch(struct ie
+@@ -3188,11 +3286,12 @@ ieee80211_sta_abort_chanswitch(struct ie
  	if (!local->ops->abort_channel_switch)
  		return;
  
@@ -343,7 +343,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	drv_abort_channel_switch(link);
  }
-@@ -3207,6 +3306,7 @@ static u8 ieee80211_mgd_ap_mld_id(const
+@@ -3208,6 +3307,7 @@ static u8 ieee80211_mgd_ap_mld_id(const
  struct sta_csa_rnr_iter_data {
  	struct ieee80211_link_data *link;
  	struct ieee80211_channel *chan;
@@ -351,7 +351,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	u8 mld_id;
  };
  
-@@ -3253,6 +3353,7 @@ ieee80211_sta_csa_rnr_iter(void *_data,
+@@ -3254,6 +3354,7 @@ ieee80211_sta_csa_rnr_iter(void *_data,
  
  	center_freq = ieee80211_channel_to_frequency(info->channel, band);
  	data->chan = ieee80211_get_channel(sdata->local->hw.wiphy, center_freq);
@@ -359,7 +359,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	return RNR_ITER_BREAK;
  }
-@@ -3305,7 +3406,220 @@ ieee80211_sta_other_link_csa_disappeared
+@@ -3306,7 +3407,220 @@ ieee80211_sta_other_link_csa_disappeared
  	 * detect that.
  	 */
  	if (data.chan != link->csa.chanreq.oper.chan)
@@ -581,7 +581,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  }
  
  enum ieee80211_csa_source {
-@@ -3333,8 +3647,6 @@ ieee80211_sta_process_chanswitch(struct
+@@ -3334,8 +3648,6 @@ ieee80211_sta_process_chanswitch(struct
  		.timestamp = timestamp,
  		.device_timestamp = device_timestamp,
  	};
@@ -590,7 +590,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	int res;
  
  	lockdep_assert_wiphy(local->hw.wiphy);
-@@ -3398,7 +3710,7 @@ ieee80211_sta_process_chanswitch(struct
+@@ -3399,7 +3711,7 @@ ieee80211_sta_process_chanswitch(struct
  				 * so we'll get to the check below.
  				 */
  			} else if (res) {
@@ -599,7 +599,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  				return;
  			} else {
  				drv_channel_switch_rx_beacon(sdata, &ch_switch);
-@@ -3408,8 +3720,16 @@ ieee80211_sta_process_chanswitch(struct
+@@ -3409,8 +3721,16 @@ ieee80211_sta_process_chanswitch(struct
  		case IEEE80211_CSA_SOURCE_OTHER_LINK:
  			/* active link: we want to see the beacon to continue */
  			if (ieee80211_vif_link_active(&sdata->vif,
@@ -617,7 +617,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  			/* switch work ran, so just complete the process */
  			if (link->u.mgd.csa.waiting_bcn) {
-@@ -3526,65 +3846,9 @@ ieee80211_sta_process_chanswitch(struct
+@@ -3527,65 +3847,9 @@ ieee80211_sta_process_chanswitch(struct
  		goto drop_connection;
  	}
  
@@ -684,7 +684,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   drop_connection:
  	/*
  	 * This is just so that the disconnect flow will know that
-@@ -4741,7 +5005,7 @@ static void ieee80211_set_disassoc(struc
+@@ -4742,7 +5006,7 @@ static void ieee80211_set_disassoc(struc
  			if (WARN_ON_ONCE(!link))
  				continue;
  
@@ -693,7 +693,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  				continue;
  
  			tx_link_found = true;
-@@ -4930,6 +5194,10 @@ static void ieee80211_set_disassoc(struc
+@@ -4931,6 +5195,10 @@ static void ieee80211_set_disassoc(struc
  	wiphy_hrtimer_work_cancel(sdata->local->hw.wiphy,
  				  &sdata->u.mgd.ml_reconf_work);
  
@@ -704,7 +704,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	wiphy_work_cancel(sdata->local->hw.wiphy,
  			  &ifmgd->teardown_ttlm_work);
  
-@@ -7943,6 +8211,95 @@ out:
+@@ -7947,6 +8215,95 @@ out:
  		__ieee80211_disconnect(sdata);
  }
  
@@ -800,7 +800,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  static void ieee80211_ml_reconfiguration(struct ieee80211_sub_if_data *sdata,
  					 struct ieee802_11_elems *elems)
  {
-@@ -9924,6 +10281,8 @@ void ieee80211_sta_setup_sdata(struct ie
+@@ -9928,6 +10285,8 @@ void ieee80211_sta_setup_sdata(struct ie
  				ieee80211_tdls_peer_del_work);
  	wiphy_hrtimer_work_init(&ifmgd->ml_reconf_work,
  				ieee80211_ml_reconf_work);

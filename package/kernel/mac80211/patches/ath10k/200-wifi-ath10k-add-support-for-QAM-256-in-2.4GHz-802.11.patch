@@ -14,7 +14,7 @@ Signed-off-by: Christian Marangi <ansuelsmth@gmail.com>
 
 --- a/drivers/net/wireless/ath/ath10k/mac.c
 +++ b/drivers/net/wireless/ath/ath10k/mac.c
-@@ -2744,9 +2744,9 @@ static void ath10k_peer_assoc_h_phymode(
+@@ -2773,9 +2773,9 @@ static void ath10k_peer_assoc_h_phymode(
  		if (sta->deflink.vht_cap.vht_supported &&
  		    !ath10k_peer_assoc_h_vht_masked(vht_mcs_mask)) {
  			if (sta->deflink.bandwidth == IEEE80211_STA_RX_BW_40)
@@ -26,7 +26,7 @@ Signed-off-by: Christian Marangi <ansuelsmth@gmail.com>
  		} else if (sta->deflink.ht_cap.ht_supported &&
  			   !ath10k_peer_assoc_h_ht_masked(ht_mcs_mask)) {
  			if (sta->deflink.bandwidth == IEEE80211_STA_RX_BW_40)
-@@ -4996,6 +4996,8 @@ static void ath10k_mac_setup_ht_vht_cap(
+@@ -5026,6 +5026,8 @@ static void ath10k_mac_setup_ht_vht_cap(
  	if (ar->phy_capability & WHAL_WLAN_11G_CAPABILITY) {
  		band = &ar->mac.sbands[NL80211_BAND_2GHZ];
  		band->ht_cap = ht_cap;

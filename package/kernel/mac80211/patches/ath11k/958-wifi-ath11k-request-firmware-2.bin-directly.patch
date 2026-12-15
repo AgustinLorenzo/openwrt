@@ -25,11 +25,9 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  drivers/net/wireless/ath/ath11k/fw.c | 8 +++++---
  1 file changed, 5 insertions(+), 3 deletions(-)
 
-diff --git a/drivers/net/wireless/ath/ath11k/fw.c b/drivers/net/wireless/ath/ath11k/fw.c
-index ef1b4c81843a3..88ec2ffd9f00e 100644
 --- a/drivers/net/wireless/ath/ath11k/fw.c
 +++ b/drivers/net/wireless/ath/ath11k/fw.c
-@@ -16,10 +16,12 @@ static int ath11k_fw_request_firmware_api_n(struct ath11k_base *ab,
+@@ -16,10 +16,12 @@ static int ath11k_fw_request_firmware_ap
  	struct ath11k_fw_ie *hdr;
  	const u8 *data;
  	__le32 *timestamp;

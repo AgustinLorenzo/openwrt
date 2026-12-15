@@ -20,7 +20,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -3456,6 +3456,9 @@ static inline const u8 *ieee80211_bss_ge
+@@ -3458,6 +3458,9 @@ static inline const u8 *ieee80211_bss_ge
   *	given an MLD address) by the driver
   * @ap_mld_addr: AP MLD address in case of authentication request with
   *	an AP MLD, valid iff @link_id >= 0
@@ -30,7 +30,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_auth_request {
  	struct cfg80211_bss *bss;
-@@ -3471,6 +3474,7 @@ struct cfg80211_auth_request {
+@@ -3473,6 +3476,7 @@ struct cfg80211_auth_request {
  	size_t auth_data_len;
  	s8 link_id;
  	const u8 *ap_mld_addr;
@@ -38,7 +38,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  };
  
  /**
-@@ -3481,12 +3485,15 @@ struct cfg80211_auth_request {
+@@ -3483,12 +3487,15 @@ struct cfg80211_auth_request {
   * @elems_len: length of the elements
   * @error: per-link error code, must be <= 0. If there is an error, then the
   *	operation as a whole must fail.

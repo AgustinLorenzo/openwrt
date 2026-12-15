@@ -18,7 +18,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 ---
 --- a/drivers/net/wireless/ath/ath11k/mac.c
 +++ b/drivers/net/wireless/ath/ath11k/mac.c
-@@ -10101,6 +10101,15 @@ static int ath11k_mac_op_sta_state(struc
+@@ -10156,6 +10156,15 @@ static int ath11k_mac_op_sta_state(struc
  				    sta->addr);
  	}
  

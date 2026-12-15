@@ -20,7 +20,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -11098,6 +11098,10 @@ cfg80211_6ghz_power_type(u8 control, u32
+@@ -11100,6 +11100,10 @@ cfg80211_6ghz_power_type(u8 control, u32
   * AP MLD removing the corresponding affiliated APs with Multi-Link
   * reconfiguration. Note that it's not valid to remove all links, in this
   * case disconnect instead.

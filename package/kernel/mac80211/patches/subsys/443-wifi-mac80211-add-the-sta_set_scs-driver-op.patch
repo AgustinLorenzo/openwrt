@@ -349,7 +349,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		 struct ieee80211_sub_if_data *sdata,
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -1744,6 +1744,8 @@ static void ieee80211_reconfig_stations(
+@@ -1745,6 +1745,8 @@ static void ieee80211_reconfig_stations(
  		     state < sta->sta_state; state++)
  			WARN_ON(drv_sta_state(local, sta->sdata, sta, state,
  					      state + 1));

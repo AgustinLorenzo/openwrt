@@ -251,7 +251,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -4293,6 +4293,8 @@ bool cfg80211_flow_key_build(const struc
+@@ -4295,6 +4295,8 @@ bool cfg80211_flow_key_build(const struc
   *	to, matched against the destination address of an MSDU. All zero
   *	for every MSDU sent to the peer. The client does not scope @id,
   *	which names one descriptor among all descriptors of the peer.
@@ -260,7 +260,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @n_tclas: number of entries in @tclas
   * @tclas: the classifier
   */
-@@ -4304,6 +4306,7 @@ struct cfg80211_scs_desc {
+@@ -4306,6 +4308,7 @@ struct cfg80211_scs_desc {
  	u8 up;
  	u16 qos_char_len;
  	u8 client[ETH_ALEN];
@@ -268,7 +268,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	u8 n_tclas;
  	struct cfg80211_tclas tclas[] __counted_by(n_tclas);
  };
-@@ -4336,9 +4339,10 @@ struct cfg80211_mscs_desc {
+@@ -4338,9 +4341,10 @@ struct cfg80211_mscs_desc {
   * struct cfg80211_scs_verdict - result of an SCS evaluation
   *
   * @match: an SCS descriptor matched the MSDU

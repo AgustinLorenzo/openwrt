@@ -36,7 +36,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1668,6 +1668,10 @@ struct cfg80211_s1g_short_beacon {
+@@ -1670,6 +1670,10 @@ struct cfg80211_s1g_short_beacon {
   * @he_cap: HE capabilities (or %NULL if HE isn't enabled)
   * @eht_cap: EHT capabilities (or %NULL if EHT isn't enabled)
   * @twt_responder: Enable Target Wait Time
@@ -47,7 +47,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @flags: flags, as defined in &enum nl80211_ap_settings_flags
   * @he_obss_pd: OBSS Packet Detection settings
   * @fils_discovery: FILS discovery transmission parameters
-@@ -1700,6 +1704,8 @@ struct cfg80211_ap_settings {
+@@ -1702,6 +1706,8 @@ struct cfg80211_ap_settings {
  	const struct ieee80211_he_cap_elem *he_cap;
  	const struct ieee80211_eht_cap_elem *eht_cap;
  	bool twt_responder;
@@ -56,7 +56,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	u32 flags;
  	struct ieee80211_he_obss_pd he_obss_pd;
  	struct cfg80211_fils_discovery fils_discovery;
-@@ -1730,6 +1736,9 @@ struct cfg80211_ap_settings {
+@@ -1732,6 +1738,9 @@ struct cfg80211_ap_settings {
   *	of @beacon_csa
   * @n_counter_offsets_beacon: number of counters in @beacon_csa (tail)
   * @n_counter_offsets_presp: number of counters in the probe response
@@ -66,7 +66,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_ap_update {
  	struct cfg80211_beacon_data beacon;
-@@ -1743,6 +1752,7 @@ struct cfg80211_ap_update {
+@@ -1745,6 +1754,7 @@ struct cfg80211_ap_update {
  	const u16 *counter_offsets_presp;
  	unsigned int n_counter_offsets_beacon;
  	unsigned int n_counter_offsets_presp;
@@ -74,7 +74,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  };
  
  /**
-@@ -1985,6 +1995,8 @@ struct cfg80211_adv_ttlm_event {
+@@ -1987,6 +1997,8 @@ struct cfg80211_adv_ttlm_event {
  	u64 tbtt_boottime;
  };
  
@@ -83,7 +83,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  /**
   * struct cfg80211_broadcast_twt_settings - broadcast TWT schedule of an AP
   *
-@@ -11445,6 +11457,24 @@ void cfg80211_btwt_members(struct net_de
+@@ -11447,6 +11459,24 @@ void cfg80211_btwt_members(struct net_de
  void cfg80211_btwt_ended(struct net_device *dev, unsigned int link_id, u8 id);
  
  /**

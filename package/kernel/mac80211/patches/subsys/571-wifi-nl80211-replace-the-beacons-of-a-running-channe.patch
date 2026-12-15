@@ -28,7 +28,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1721,6 +1721,15 @@ struct cfg80211_ap_settings {
+@@ -1723,6 +1723,15 @@ struct cfg80211_ap_settings {
   * @s1g_short_beacon: S1G short beacon data
   * @he_obss_pd: OBSS Packet Detection settings, applied if @he_obss_pd.enable
   *	is set
@@ -44,7 +44,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_ap_update {
  	struct cfg80211_beacon_data beacon;
-@@ -1728,6 +1737,12 @@ struct cfg80211_ap_update {
+@@ -1730,6 +1739,12 @@ struct cfg80211_ap_update {
  	struct cfg80211_unsol_bcast_probe_resp unsol_bcast_probe_resp;
  	struct cfg80211_s1g_short_beacon s1g_short_beacon;
  	struct ieee80211_he_obss_pd he_obss_pd;

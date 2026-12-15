@@ -52,7 +52,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  static struct ath11k_hw_params ath11k_hw_params[] = {
  	{
  		.hw_rev = ATH11K_HW_IPQ9574,
-@@ -2775,6 +2791,28 @@ static int ath11k_init_hw_params(struct
+@@ -2756,6 +2772,28 @@ static int ath11k_init_hw_params(struct
  
  	ab->hw_params = *hw_params;
  
@@ -94,7 +94,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  
  #define ATH11K_SCAN_TIMEOUT_HZ (20 * HZ)
  
-@@ -1009,6 +1013,13 @@ struct ath11k_base {
+@@ -1015,6 +1019,13 @@ struct ath11k_base {
  
  	struct ath11k_hw_params hw_params;
  
@@ -146,7 +146,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  		rx_ring = &dp->rxdma_mon_buf_ring;
 --- a/drivers/net/wireless/ath/ath11k/mac.c
 +++ b/drivers/net/wireless/ath/ath11k/mac.c
-@@ -6613,6 +6613,17 @@ static void ath11k_mac_op_tx(struct ieee
+@@ -6668,6 +6668,17 @@ static void ath11k_mac_op_tx(struct ieee
  		return;
  	}
  

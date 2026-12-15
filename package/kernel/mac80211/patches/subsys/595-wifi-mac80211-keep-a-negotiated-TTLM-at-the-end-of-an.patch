@@ -18,7 +18,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/net/mac80211/mlme.c
 +++ b/net/mac80211/mlme.c
-@@ -8039,10 +8039,26 @@ out:
+@@ -8043,10 +8043,26 @@ out:
  	return ret;
  }
  
@@ -46,7 +46,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  
  	memset(&sdata->u.mgd.ttlm_info, 0, sizeof(sdata->u.mgd.ttlm_info));
  	wiphy_hrtimer_work_cancel(sdata->local->hw.wiphy,
-@@ -8051,11 +8067,19 @@ static void ieee80211_adv_ttlm_restore(s
+@@ -8055,11 +8071,19 @@ static void ieee80211_adv_ttlm_restore(s
  	if (!active)
  		return;
  
@@ -68,7 +68,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  }
  
  static void ieee80211_tid_to_link_map_work(struct wiphy *wiphy,
-@@ -8789,12 +8813,9 @@ free:
+@@ -8793,12 +8817,9 @@ free:
  static int ieee80211_apply_neg_ttlm(struct ieee80211_sub_if_data *sdata,
  				    struct ieee80211_neg_ttlm neg_ttlm)
  {

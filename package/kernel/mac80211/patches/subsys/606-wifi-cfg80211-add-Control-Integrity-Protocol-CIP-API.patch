@@ -335,7 +335,7 @@ backports does not hold nxpwifi.]
  	struct adapter *padapter = rtw_netdev_priv(wdev->netdev);
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1901,6 +1901,8 @@ struct sta_txpwr {
+@@ -1903,6 +1903,8 @@ struct sta_txpwr {
   * @s1g_capa: S1G capabilities of station
   * @uhr_capa: UHR capabilities of the station
   * @uhr_capa_len: the length of the UHR capabilities
@@ -344,7 +344,7 @@ backports does not hold nxpwifi.]
   */
  struct link_station_parameters {
  	const u8 *mld_mac;
-@@ -1922,6 +1924,8 @@ struct link_station_parameters {
+@@ -1924,6 +1926,8 @@ struct link_station_parameters {
  	const struct ieee80211_s1g_cap *s1g_capa;
  	const struct ieee80211_uhr_cap *uhr_capa;
  	u8 uhr_capa_len;
@@ -353,7 +353,7 @@ backports does not hold nxpwifi.]
  };
  
  /**
-@@ -3597,6 +3601,7 @@ struct cfg80211_ml_reconf_req {
+@@ -3599,6 +3603,7 @@ struct cfg80211_ml_reconf_req {
   *	flag is not set.
   * @ASSOC_REQ_SPP_AMSDU: SPP A-MSDUs will be used on this connection (if any)
   * @ASSOC_REQ_DISABLE_UHR: Disable UHR
@@ -361,7 +361,7 @@ backports does not hold nxpwifi.]
   */
  enum cfg80211_assoc_req_flags {
  	ASSOC_REQ_DISABLE_HT			= BIT(0),
-@@ -3608,6 +3613,7 @@ enum cfg80211_assoc_req_flags {
+@@ -3610,6 +3615,7 @@ enum cfg80211_assoc_req_flags {
  	CONNECT_REQ_MLO_SUPPORT			= BIT(6),
  	ASSOC_REQ_SPP_AMSDU			= BIT(7),
  	ASSOC_REQ_DISABLE_UHR			= BIT(8),
@@ -369,7 +369,7 @@ backports does not hold nxpwifi.]
  };
  
  /**
-@@ -5851,14 +5857,17 @@ struct cfg80211_ops {
+@@ -5853,14 +5859,17 @@ struct cfg80211_ops {
  				 unsigned int link_id);
  
  	int	(*add_key)(struct wiphy *wiphy, struct wireless_dev *wdev,
@@ -390,7 +390,7 @@ backports does not hold nxpwifi.]
  			   const u8 *mac_addr);
  	int	(*set_default_key)(struct wiphy *wiphy,
  				   struct net_device *netdev, int link_id,
-@@ -6617,6 +6626,8 @@ struct wiphy_vendor_command {
+@@ -6619,6 +6628,8 @@ struct wiphy_vendor_command {
   * @eml_capabilities: EML capabilities (for MLO)
   * @mld_capa_and_ops: MLD capabilities and operations (for MLO)
   * @ext_mld_capa_and_ops: Extended MLD capabilities and operations (for MLO)
@@ -399,7 +399,7 @@ backports does not hold nxpwifi.]
   */
  struct wiphy_iftype_ext_capab {
  	enum nl80211_iftype iftype;
-@@ -6626,6 +6637,8 @@ struct wiphy_iftype_ext_capab {
+@@ -6628,6 +6639,8 @@ struct wiphy_iftype_ext_capab {
  	u16 eml_capabilities;
  	u16 mld_capa_and_ops;
  	u16 ext_mld_capa_and_ops;

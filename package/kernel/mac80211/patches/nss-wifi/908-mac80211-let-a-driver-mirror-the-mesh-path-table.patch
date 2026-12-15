@@ -92,7 +92,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
   * enum ieee80211_max_queues - maximum number of queues
   *
   * @IEEE80211_MAX_QUEUES: Maximum number of regular device queues.
-@@ -793,6 +862,9 @@ struct ieee80211_bss_npca_params {
+@@ -798,6 +867,9 @@ struct ieee80211_bss_npca_params {
   * @s1g_long_beacon_period: number of beacon intervals between each long
   *	beacon transmission.
   * @npca: NPCA parameters
@@ -102,7 +102,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
   */
  struct ieee80211_bss_conf {
  	struct ieee80211_vif *vif;
-@@ -898,6 +970,10 @@ struct ieee80211_bss_conf {
+@@ -904,6 +976,10 @@ struct ieee80211_bss_conf {
  	u8 s1g_long_beacon_period;
  
  	struct ieee80211_bss_npca_params npca;
@@ -113,7 +113,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  };
  
  #define IEEE80211_NAN_MAX_CHANNELS 3
-@@ -4683,6 +4759,8 @@ struct ieee80211_prep_tx_info {
+@@ -4810,6 +4886,8 @@ struct ieee80211_flow_stats {
   *	to use rx decapsulation offload
   * @sta_set_airtime_weight: Called to notify the driver of a change to a
   *	station's airtime fairness weight, so it can be programmed in hardware.
@@ -122,7 +122,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
   * @add_twt_setup: Update hw with TWT agreement parameters received from the peer.
   *	This callback allows the hw to check if requested parameters
   *	are supported and if there is enough room for a new agreement.
-@@ -5187,6 +5265,10 @@ struct ieee80211_ops {
+@@ -5359,6 +5437,10 @@ struct ieee80211_ops {
  	void (*sta_set_airtime_weight)(struct ieee80211_hw *hw,
  				       struct ieee80211_vif *vif,
  				       struct ieee80211_sta *sta, u16 weight);
@@ -133,7 +133,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	void (*add_twt_setup)(struct ieee80211_hw *hw,
  			      struct ieee80211_sta *sta,
  			      struct ieee80211_twt_setup *twt);
-@@ -8440,4 +8522,29 @@ bool ieee80211_vif_nan_started(struct ie
+@@ -8737,4 +8819,29 @@ bool ieee80211_vif_nan_started(struct ie
   * Return: 0 if success and non-zero on error
   */
  int ieee80211_encrypt_tx_skb(struct sk_buff *skb);
@@ -165,7 +165,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  #endif /* MAC80211_H */
 --- a/net/mac80211/driver-ops.h
 +++ b/net/mac80211/driver-ops.h
-@@ -1968,4 +1968,18 @@ drv_nan_peer_sched_changed(struct ieee80
+@@ -2092,4 +2092,18 @@ drv_nan_peer_sched_changed(struct ieee80
  	return ret;
  }
  
@@ -586,7 +586,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	netif_carrier_on(sdata->dev);
 --- a/net/mac80211/cfg.c
 +++ b/net/mac80211/cfg.c
-@@ -3322,6 +3322,7 @@ static int ieee80211_update_mesh_config(
+@@ -3738,6 +3738,7 @@ static int ieee80211_update_mesh_config(
  	if (_chg_mesh_attr(NL80211_MESHCONF_CONNECTED_TO_AS, mask))
  		conf->dot11MeshConnectedToAuthServer =
  			nconf->dot11MeshConnectedToAuthServer;

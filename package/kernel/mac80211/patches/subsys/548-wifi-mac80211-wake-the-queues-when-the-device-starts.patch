@@ -43,7 +43,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		if (res) {
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -1978,9 +1978,6 @@ int ieee80211_reconfig(struct ieee80211_
+@@ -1979,9 +1979,6 @@ int ieee80211_reconfig(struct ieee80211_
  			WARN(1, "Hardware became unavailable upon resume. This could be a software issue prior to suspend or a hardware issue.\n");
  		else
  			WARN(1, "Hardware became unavailable during restart.\n");

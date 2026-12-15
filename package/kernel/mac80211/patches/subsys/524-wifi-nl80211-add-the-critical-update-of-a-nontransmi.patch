@@ -25,7 +25,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1428,6 +1428,26 @@ struct cfg80211_rnr_elems {
+@@ -1430,6 +1430,26 @@ struct cfg80211_rnr_elems {
  #define CFG80211_MAX_STA_PROF_CNTDWN	2
  
  /**
@@ -52,7 +52,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * struct cfg80211_beacon_data - beacon data
   * @link_id: the link ID for the AP MLD link sending this beacon
   * @head: head portion of beacon (before TIM IE)
-@@ -1474,6 +1494,8 @@ struct cfg80211_rnr_elems {
+@@ -1476,6 +1496,8 @@ struct cfg80211_rnr_elems {
   * @sta_prof_cntdwn_offs: offsets in @tail of those counters, by the link ID
   *	of the link they count for; zero values are to be ignored, see
   *	%NL80211_ATTR_CNTDWN_OFFS_STA_PROF
@@ -61,7 +61,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   */
  struct cfg80211_beacon_data {
  	unsigned int link_id;
-@@ -1511,6 +1533,8 @@ struct cfg80211_beacon_data {
+@@ -1513,6 +1535,8 @@ struct cfg80211_beacon_data {
  	u16 sta_prof_cntdwn_links;
  	u16 sta_prof_cntdwn_offs[IEEE80211_MLD_MAX_NUM_LINKS]
  				[CFG80211_MAX_STA_PROF_CNTDWN];

@@ -29,7 +29,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -1943,6 +1943,34 @@ struct cfg80211_adv_ttlm_event {
+@@ -1945,6 +1945,34 @@ struct cfg80211_adv_ttlm_event {
  };
  
  /**
@@ -64,7 +64,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * struct station_parameters - station parameters
   *
   * Used to change and create a new station.
-@@ -5667,6 +5695,14 @@ struct mgmt_frame_regs {
+@@ -5669,6 +5697,14 @@ struct mgmt_frame_regs {
   *	associated non-AP MLD with the given MLD address; %NULL @params sets
   *	the default mapping. See %NL80211_CMD_SET_TID_TO_LINK_MAPPING.
   *	(invoked with the wiphy mutex held)
@@ -79,7 +79,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
   * @adv_ttlm_request: advertise a TID-to-link mapping of an AP MLD, see
   *	%NL80211_CMD_ADV_TTLM_REQUEST. cfg80211 calls it only while no mapping
   *	is requested or established. The driver reports each step with
-@@ -6086,6 +6122,11 @@ struct cfg80211_ops {
+@@ -6088,6 +6124,11 @@ struct cfg80211_ops {
  	int	(*set_sta_ttlm)(struct wiphy *wiphy, struct net_device *dev,
  				const u8 *mac,
  				struct cfg80211_ttlm_params *params);

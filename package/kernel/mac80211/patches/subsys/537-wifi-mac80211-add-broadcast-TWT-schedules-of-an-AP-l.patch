@@ -409,7 +409,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  		 struct ieee80211_sub_if_data *sdata,
 --- a/net/mac80211/util.c
 +++ b/net/mac80211/util.c
-@@ -1882,6 +1882,7 @@ static void ieee80211_reconfig_ap_links(
+@@ -1883,6 +1883,7 @@ static void ieee80211_reconfig_ap_links(
  			   BSS_CHANGED_BEACON_ENABLED;
  
  		ieee80211_link_info_change_notify(sdata, link, changed);
@@ -417,7 +417,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	}
  }
  
-@@ -2223,6 +2224,8 @@ int ieee80211_reconfig(struct ieee80211_
+@@ -2224,6 +2225,8 @@ int ieee80211_reconfig(struct ieee80211_
  				changed |= BSS_CHANGED_BEACON |
  					   BSS_CHANGED_BEACON_ENABLED;
  				ieee80211_bss_info_change_notify(sdata, changed);

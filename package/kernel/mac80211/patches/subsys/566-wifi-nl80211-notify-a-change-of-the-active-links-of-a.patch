@@ -16,7 +16,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
 ---
 --- a/include/net/cfg80211.h
 +++ b/include/net/cfg80211.h
-@@ -11374,6 +11374,19 @@ void cfg80211_btwt_members(struct net_de
+@@ -11376,6 +11376,19 @@ void cfg80211_btwt_members(struct net_de
  			   u8 id, u32 members);
  
  /**

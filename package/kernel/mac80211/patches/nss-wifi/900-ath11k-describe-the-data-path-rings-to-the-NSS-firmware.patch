@@ -293,7 +293,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  
 --- a/drivers/net/wireless/ath/ath11k/core.c
 +++ b/drivers/net/wireless/ath/ath11k/core.c
-@@ -2883,6 +2883,8 @@ EXPORT_SYMBOL(ath11k_core_init);
+@@ -2878,6 +2878,8 @@ EXPORT_SYMBOL(ath11k_core_init);
  
  void ath11k_core_deinit(struct ath11k_base *ab)
  {
@@ -302,7 +302,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	mutex_lock(&ab->core_lock);
  
  	ath11k_core_pdev_destroy(ab);
-@@ -2947,6 +2949,8 @@ struct ath11k_base *ath11k_core_alloc(st
+@@ -2940,6 +2942,8 @@ struct ath11k_base *ath11k_core_alloc(st
  	init_completion(&ab->restart_completed);
  
  	ab->dev = dev;
